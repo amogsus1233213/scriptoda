@@ -7,6 +7,19 @@ import com.chesstrainer.app.Positions.ALEKHINE_D5
 import com.chesstrainer.app.Positions.ALEKHINE_E5
 import com.chesstrainer.app.Positions.ITALIAN
 import com.chesstrainer.app.Positions.ITALIAN_CASTLED
+import com.chesstrainer.app.Positions.FRENCH_EXF6
+import com.chesstrainer.app.Positions.FRENCH_F5
+import com.chesstrainer.app.Positions.KID
+import com.chesstrainer.app.Positions.KID_BE2
+import com.chesstrainer.app.Positions.KID_CASTLED
+import com.chesstrainer.app.Positions.KID_DXE5
+import com.chesstrainer.app.Positions.KID_E5
+import com.chesstrainer.app.Positions.KID_NF3
+import com.chesstrainer.app.Positions.NAJDORF
+import com.chesstrainer.app.Positions.NAJDORF_BE3
+import com.chesstrainer.app.Positions.NAJDORF_E5
+import com.chesstrainer.app.Positions.NAJDORF_NB3
+import com.chesstrainer.app.Positions.PAWN_ENDGAME
 import com.chesstrainer.app.Positions.START
 import com.chesstrainer.app.Positions.START_PLACEMENT
 import com.chesstrainer.app.Positions.placement
@@ -357,4 +370,146 @@ class AnalysisCoordinatorHelpersTest {
         // White rook on e1 "taking" the black king on e8 along the open e-file.
         assertNull(infer("4k3/8/8/8/8/8/8/K3R3 w - - 0 1", "4R3/8/8/8/8/8/8/K7 b - - 0 1"))
     }
+
+    // ---------------------------------------------------------------------------------- mid-game
+
+    private fun setHalfMoveClock(value: Int) {
+        AnalysisCoordinator::class.java.getDeclaredField("halfMoveClock").apply { isAccessible = true }
+            .setInt(coordinator, value)
+    }
+
+    @Test
+    fun infersMovesFromMidGamePositions() {
+        // Sicilian Najdorf: tracking picks up from move 6, not from the starting position.
+        assertMove(infer(NAJDORF, NAJDORF_BE3), "c1e3", white = true)
+        assertMove(infer(NAJDORF_BE3, NAJDORF_E5), "e7e5", white = false)
+        assertMove(infer(NAJDORF_E5, NAJDORF_NB3, ep = 44), "d4b3", white = true)
+        // King's Indian: castling of either side, and a pawn capture in the centre.
+        assertMove(infer(KID_NF3, KID), "e8g8", white = false)
+        assertMove(infer(KID, KID_BE2), "f1e2", white = true)
+        assertMove(infer(KID_BE2, KID_E5), "e7e5", white = false)
+        assertMove(infer(KID_E5, KID_CASTLED), "e1g1", white = true)
+        assertMove(infer(KID_E5, KID_DXE5), "d4e5", white = true)
+        // French: en passant from a mid-game position.
+        assertMove(infer(FRENCH_F5, FRENCH_EXF6, ep = 45), "e5f6", white = true, enPassant = true)
+    }
+
+    @Test
+    fun midGameInferenceRejectsSkippedOrUnrelatedChanges() {
+        // Two plies seen as one change (6.Be3 e5): no single move explains it.
+        assertNull(infer(NAJDORF, NAJDORF_E5))
+        // Another game entirely (joining a different match): not a move.
+        assertNull(infer(NAJDORF, KID))
+        // Unchanged mid-game position.
+        assertNull(infer(KID_E5, KID_E5))
+        // Black has castled already: a black king appearing on c8 is no move.
+        assertNull(infer(KID, "rnkq1r2/ppp1ppbp/3p1np1/8/2PPP3/2N2N2/PP3PPP/R1BQKB1R b KQ - 3 6"))
+    }
+
+    @Test
+    fun parsePlacementOfMidGamePositions() {
+        val najdorf = board(NAJDORF)
+        assertEquals(30, najdorf.count { it != '.' })
+        assertEquals('N', najdorf[27]) // d4
+        assertEquals('P', najdorf[28]) // e4
+        assertEquals('N', najdorf[18]) // c3
+        // 3...cxd4 4.Nxd4: white's d-pawn and black's c-pawn are gone.
+        assertEquals('.', najdorf[11]) // d2
+        assertEquals('.', najdorf[50]) // c7
+        assertEquals('P', najdorf[10]) // c2
+        assertEquals('p', najdorf[40]) // a6
+        assertEquals('p', najdorf[43]) // d6
+        assertEquals('n', najdorf[45]) // f6
+
+        val kid = board(KID)
+        assertEquals(32, kid.count { it != '.' })
+        assertEquals('k', kid[62]) // g8: black has castled
+        assertEquals('r', kid[61]) // f8
+        assertEquals('.', kid[60]) // e8
+        assertEquals('.', kid[63]) // h8
+        assertEquals('b', kid[54]) // g7: fianchettoed bishop
+        assertEquals('K', kid[4]) // e1: white has not castled
+        assertEquals('R', kid[7]) // h1
+
+        val endgame = board(PAWN_ENDGAME)
+        assertEquals(5, endgame.count { it != '.' })
+        assertEquals('K', endgame[27]) // d4
+        assertEquals('k', endgame[54]) // g7
+        assertEquals('P', endgame[13]) // f2
+
+        for (fen in listOf(NAJDORF, NAJDORF_BE3, NAJDORF_E5, NAJDORF_NB3, KID_NF3, KID, KID_BE2, KID_E5,
+            KID_CASTLED, KID_DXE5, FRENCH_F5, FRENCH_EXF6, PAWN_ENDGAME)) {
+            assertEquals(fen, placement(fen), call("placementOf", board(fen)))
+        }
+    }
+
+    @Test
+    fun opponentKingSquareInMidGamePositions() {
+        assertEquals("e8", call("opponentKingSquare", NAJDORF))
+        assertEquals("e1", call("opponentKingSquare", NAJDORF_BE3))
+        // Black has castled: its king is on g8.
+        assertEquals("g8", call("opponentKingSquare", KID))
+        assertEquals("e1", call("opponentKingSquare", KID_BE2))
+        // Both sides castled.
+        assertEquals("g1", call("opponentKingSquare", KID_CASTLED))
+        assertEquals("g8", call("opponentKingSquare", KID_CASTLED.replace(" b ", " w ")))
+        // Kings in the middle of the board in an endgame.
+        assertEquals("d4", call("opponentKingSquare", PAWN_ENDGAME))
+        assertEquals("g7", call("opponentKingSquare", PAWN_ENDGAME.replace(" b ", " w ")))
+    }
+
+    @Test
+    fun composeFenWithMidGameClocks() {
+        setHalfMoveClock(3)
+        assertEquals(KID_BE2, call("composeFen", placement(KID_BE2), false, "KQ", null, 6))
+        setHalfMoveClock(1)
+        assertEquals(NAJDORF_NB3, call("composeFen", placement(NAJDORF_NB3), false, "KQkq", null, 7))
+        assertEquals(KID_CASTLED, call("composeFen", placement(KID_CASTLED), false, "", null, 7))
+        setHalfMoveClock(4)
+        assertEquals(PAWN_ENDGAME, call("composeFen", placement(PAWN_ENDGAME), false, "", null, 45))
+        // An en passant square together with a reset clock.
+        setHalfMoveClock(0)
+        assertEquals(FRENCH_F5, call("composeFen", placement(FRENCH_F5), true, "KQkq", 45, 4))
+        // The fifty-move counter is written as is, however high.
+        setHalfMoveClock(99)
+        assertEquals("${placement(PAWN_ENDGAME)} w - - 99 80",
+            call("composeFen", placement(PAWN_ENDGAME), true, "", null, 80))
+    }
+
+    @Test
+    fun applyUciFromMidGamePositions() {
+        @Suppress("UNCHECKED_CAST")
+        fun apply(fen: String, uci: String) = call("applyUci", board(fen), uci) as Pair<Any, CharArray>?
+        fun assertApplied(fen: String, uci: String, expected: String, white: Boolean) {
+            val result = apply(fen, uci)
+            assertNotNull("$uci from $fen", result)
+            assertEquals(placement(expected), call("placementOf", result!!.second))
+            assertEquals(uci, Reflect.get(result.first, "uci"))
+            assertEquals(white, Reflect.get(result.first, "white"))
+        }
+
+        assertApplied(NAJDORF, "c1e3", NAJDORF_BE3, white = true)
+        assertApplied(NAJDORF_BE3, "e7e5", NAJDORF_E5, white = false)
+        assertApplied(NAJDORF_E5, "d4b3", NAJDORF_NB3, white = true)
+        // Castling moves the rook as well, for either colour.
+        assertApplied(KID_NF3, "e8g8", KID, white = false)
+        assertApplied(KID_E5, "e1g1", KID_CASTLED, white = true)
+        assertApplied(KID_E5, "d4e5", KID_DXE5, white = true)
+
+        val ep = apply(FRENCH_F5, "e5f6")!!
+        assertEquals(placement(FRENCH_EXF6), call("placementOf", ep.second))
+        assertEquals(true, Reflect.get(ep.first, "enPassant"))
+
+        // An engine line played on from a mid-game position, move after move.
+        var b = board(NAJDORF)
+        for (uci in listOf("c1e3", "e7e5", "d4b3")) b = apply(placementFen(b), uci)!!.second
+        assertEquals(placement(NAJDORF_NB3), call("placementOf", b))
+
+        // Moving from an empty square of a mid-game position fails.
+        assertNull(apply(NAJDORF, "d2d4")) // the d-pawn was traded
+        assertNull(apply(KID, "e8g8")) // black has castled already: e8 is empty
+    }
+
+    /** Placement of [b] as a FEN with dummy fields, for [board]. */
+    private fun placementFen(b: CharArray) = "${call("placementOf", b)} w - - 0 1"
 }

@@ -32,6 +32,38 @@ object Positions {
     /** Alekhine 1.e4 Nf6 2.e5 (before black's 2...d5) */
     const val ALEKHINE_E5 = "rnbqkb1r/pppppppp/5n2/4P3/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 2"
 
+    // Mid-game positions: a game joined in progress starts from one of these, not from START.
+
+    /** Sicilian Najdorf: 1.e4 c5 2.Nf3 d6 3.d4 cxd4 4.Nxd4 Nf6 5.Nc3 a6 */
+    const val NAJDORF = "rnbqkb1r/1p2pppp/p2p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R w KQkq - 0 6"
+    /** Najdorf after 6.Be3 */
+    const val NAJDORF_BE3 = "rnbqkb1r/1p2pppp/p2p1n2/8/3NP3/2N1B3/PPP2PPP/R2QKB1R b KQkq - 1 6"
+    /** Najdorf after 6.Be3 e5 */
+    const val NAJDORF_E5 = "rnbqkb1r/1p3ppp/p2p1n2/4p3/3NP3/2N1B3/PPP2PPP/R2QKB1R w KQkq e6 0 7"
+    /** Najdorf after 6.Be3 e5 7.Nb3 */
+    const val NAJDORF_NB3 = "rnbqkb1r/1p3ppp/p2p1n2/4p3/4P3/1NN1B3/PPP2PPP/R2QKB1R b KQkq - 1 7"
+
+    /** King's Indian before castling: 1.d4 Nf6 2.c4 g6 3.Nc3 Bg7 4.e4 d6 5.Nf3 */
+    const val KID_NF3 = "rnbqk2r/ppp1ppbp/3p1np1/8/2PPP3/2N2N2/PP3PPP/R1BQKB1R b KQkq - 1 5"
+    /** King's Indian after 5...O-O: black has castled, white has not (asymmetric rights). */
+    const val KID = "rnbq1rk1/ppp1ppbp/3p1np1/8/2PPP3/2N2N2/PP3PPP/R1BQKB1R w KQ - 2 6"
+    /** King's Indian after 6.Be2 */
+    const val KID_BE2 = "rnbq1rk1/ppp1ppbp/3p1np1/8/2PPP3/2N2N2/PP2BPPP/R1BQK2R b KQ - 3 6"
+    /** King's Indian after 6.Be2 e5 */
+    const val KID_E5 = "rnbq1rk1/ppp2pbp/3p1np1/4p3/2PPP3/2N2N2/PP2BPPP/R1BQK2R w KQ e6 0 7"
+    /** King's Indian after 6.Be2 e5 7.O-O: no castling rights left. */
+    const val KID_CASTLED = "rnbq1rk1/ppp2pbp/3p1np1/4p3/2PPP3/2N2N2/PP2BPPP/R1BQ1RK1 b - - 1 7"
+    /** King's Indian after 6.Be2 e5 7.dxe5 */
+    const val KID_DXE5 = "rnbq1rk1/ppp2pbp/3p1np1/4P3/2P1P3/2N2N2/PP2BPPP/R1BQK2R b KQ - 0 7"
+
+    /** 1.e4 e6 2.d4 d5 3.e5 f5: white may take en passant on f6. */
+    const val FRENCH_F5 = "rnbqkbnr/ppp3pp/4p3/3pPp2/3P4/8/PPP2PPP/RNBQKBNR w KQkq f6 0 4"
+    /** After 4.exf6 e.p. */
+    const val FRENCH_EXF6 = "rnbqkbnr/ppp3pp/4pP2/3p4/3P4/8/PPP2PPP/RNBQKBNR b KQkq - 0 4"
+
+    /** Pawn endgame, black to move, deep into the game. */
+    const val PAWN_ENDGAME = "8/5pk1/6p1/8/3K4/8/5P2/8 b - - 4 45"
+
     fun placement(fen: String): String = fen.trim().split(Regex("\\s+"))[0]
 }
 

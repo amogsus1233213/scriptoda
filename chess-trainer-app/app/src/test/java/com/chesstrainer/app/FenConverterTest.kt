@@ -4,6 +4,16 @@ import com.chesstrainer.app.Positions.AFTER_E4
 import com.chesstrainer.app.Positions.AFTER_E4_E5_NF3
 import com.chesstrainer.app.Positions.ITALIAN
 import com.chesstrainer.app.Positions.ITALIAN_CASTLED
+import com.chesstrainer.app.Positions.FRENCH_EXF6
+import com.chesstrainer.app.Positions.FRENCH_F5
+import com.chesstrainer.app.Positions.KID
+import com.chesstrainer.app.Positions.KID_CASTLED
+import com.chesstrainer.app.Positions.KID_E5
+import com.chesstrainer.app.Positions.KID_NF3
+import com.chesstrainer.app.Positions.NAJDORF
+import com.chesstrainer.app.Positions.NAJDORF_E5
+import com.chesstrainer.app.Positions.NAJDORF_NB3
+import com.chesstrainer.app.Positions.PAWN_ENDGAME
 import com.chesstrainer.app.Positions.START
 import com.chesstrainer.app.Positions.placement
 import com.chesstrainer.app.service.BoardPositionParser
@@ -165,5 +175,100 @@ class FenConverterTest {
             "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 0 1",
             Fen.build(rotated, whiteAtBottom = false, whiteToMove = false),
         )
+    }
+
+    // ---------------------------------------------------------------------------------- mid-game
+
+    private val midGame = listOf(
+        NAJDORF, NAJDORF_E5, NAJDORF_NB3, KID_NF3, KID, KID_E5, KID_CASTLED, FRENCH_F5, FRENCH_EXF6, PAWN_ENDGAME,
+    )
+
+    /** The FEN fields a placement alone can tell: placement, side to move and castling. */
+    private fun firstThreeFields(fen: String) = fen.trim().split(Regex("\\s+")).take(3)
+
+    @Test
+    fun midGameRoundTrips() {
+        for (fen in midGame) {
+            val positions = FenConverter.fenToPositions(fen)
+            assertFalse(fen, positions.isEmpty())
+            val rebuilt = FenConverter.positionsToFen(positions, FenConverter.sideToMove(fen))
+            // In all of these the castling rights are exactly what the placement allows.
+            assertEquals(fen, firstThreeFields(fen), firstThreeFields(rebuilt))
+            assertEquals(fen, positions, FenConverter.fenToPositions(rebuilt))
+            // The history-dependent fields are reset: a placement cannot know them.
+            assertTrue(rebuilt, rebuilt.endsWith(" - 0 1"))
+        }
+    }
+
+    @Test
+    fun midGamePieceCounts() {
+        assertEquals(30, FenConverter.fenToPositions(NAJDORF).size)
+        assertEquals(32, FenConverter.fenToPositions(KID).size)
+        assertEquals(31, FenConverter.fenToPositions(FRENCH_EXF6).size)
+        assertEquals(5, FenConverter.fenToPositions(PAWN_ENDGAME).size)
+        val najdorf = FenConverter.fenToPositions(NAJDORF)
+        assertEquals('N', najdorf["d4"])
+        assertEquals(null, najdorf["d2"])
+        assertEquals('P', najdorf["c2"])
+        assertEquals(null, najdorf["c7"])
+        assertEquals('p', najdorf["a6"])
+    }
+
+    @Test
+    fun asymmetricCastlingRights() {
+        // King's Indian: black has castled, white has not.
+        assertEquals("KQ", firstThreeFields(FenConverter.positionsToFen(FenConverter.fenToPositions(KID)))[2])
+        // Italian after 4.O-O: only black keeps its rights.
+        assertEquals(
+            "kq",
+            firstThreeFields(FenConverter.positionsToFen(FenConverter.fenToPositions(ITALIAN_CASTLED)))[2],
+        )
+        // One rook gone on each side, on opposite wings.
+        val mixed = "4k2r/pppq1ppp/2npbn2/4p3/4P3/2NPBN2/PPPQ1PPP/R3K3 w Qk - 0 12"
+        val positions = FenConverter.fenToPositions(mixed)
+        assertEquals("Qk", firstThreeFields(FenConverter.positionsToFen(positions))[2])
+        assertEquals("Qk", BoardPositionParser.inferCastlingRights(positions))
+        // Kings off their home squares: no rights for anyone, rooks at home or not.
+        assertEquals("-", firstThreeFields(FenConverter.positionsToFen(FenConverter.fenToPositions(KID_CASTLED)))[2])
+        // The placement only gives an upper bound: a king that moved and went back looks unmoved.
+        val kingReturned = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w kq - 2 3"
+        assertEquals("KQkq", firstThreeFields(FenConverter.positionsToFen(FenConverter.fenToPositions(kingReturned)))[2])
+    }
+
+    @Test
+    fun midGameEnPassantPositions() {
+        // The en passant field is read past, not mistaken for part of the placement.
+        val before = FenConverter.fenToPositions(FRENCH_F5)
+        assertEquals('p', before["f5"])
+        assertEquals('P', before["e5"])
+        assertEquals(null, before["f6"])
+        assertTrue(FenConverter.sideToMove(FRENCH_F5))
+        // After exf6 e.p. the captured pawn is gone from f5, not from f6.
+        val after = FenConverter.fenToPositions(FRENCH_EXF6)
+        assertEquals('P', after["f6"])
+        assertEquals(null, after["f5"])
+        assertEquals(null, after["e5"])
+        assertEquals(before.size - 1, after.size)
+        assertFalse(FenConverter.sideToMove(FRENCH_EXF6))
+        // Rebuilt from the placement, the en passant square is unknown.
+        assertEquals(
+            "${placement(FRENCH_F5)} w KQkq - 0 1",
+            FenConverter.positionsToFen(before, whiteToMove = true),
+        )
+        assertEquals(
+            "${placement(NAJDORF_E5)} w KQkq - 0 1",
+            FenConverter.positionsToFen(FenConverter.fenToPositions(NAJDORF_E5), whiteToMove = true),
+        )
+    }
+
+    @Test
+    fun visionFenBuildOfMidGamePositions() {
+        for (fen in listOf(NAJDORF, KID, PAWN_ENDGAME)) {
+            val white = FenConverter.sideToMove(fen)
+            assertEquals(placement(fen), placement(Fen.build(screenLetters(fen), whiteAtBottom = true, whiteToMove = white)))
+            // Joined as black: the screen shows the board rotated.
+            val rotated = screenLetters(fen).reversedArray().map { it.reversedArray() }.toTypedArray()
+            assertEquals(placement(fen), placement(Fen.build(rotated, whiteAtBottom = false, whiteToMove = white)))
+        }
     }
 }

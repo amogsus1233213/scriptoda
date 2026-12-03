@@ -46,6 +46,18 @@ object AccessibilityData {
      * move list could not tell.
      */
     @Volatile var whiteToMove: Boolean? = null
+        set(value) {
+            field = value
+            whiteToMoveUpdatedAt = System.currentTimeMillis()
+        }
+
+    /**
+     * When [whiteToMove] was last written (any value, also an unchanged one), in
+     * [System.currentTimeMillis] time. The service writes it on every read that finds the move
+     * list, so an old timestamp means the value no longer follows the board.
+     */
+    @Volatile var whiteToMoveUpdatedAt: Long = 0L
+        private set
 
     /**
      * Full FEN produced by the game tracker ([ChessGame.toFen]) when move tracking is active;

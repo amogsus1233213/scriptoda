@@ -275,6 +275,21 @@ class AnalysisCoordinator(
         private const val ACCESSIBILITY_CONFIRMED_MS = 2500L
 
         /**
+         * [AccessibilityData.whiteToMove] not written for this long (ms), or this much longer
+         * than the last board read, no longer follows the board and is ignored; the side to
+         * move then comes from move inference. See [freshWhiteToMove].
+         */
+        private const val WHITE_TO_MOVE_MAX_AGE_MS = 5000L
+        private const val WHITE_TO_MOVE_MAX_LAG_MS = 1500L
+
+        /**
+         * Accessibility data not refreshed for this long (ms), a disconnected service, or a
+         * reset of [AccessibilityData.positionChangeCount] counts as a gap in the data; see
+         * [noteAccessibilityContinuity].
+         */
+        private const val ACCESSIBILITY_GAP_MS = 5000L
+
+        /**
          * Consecutive polls ([ACCESSIBILITY_POLL_MS] apart) that must find the chess app gone
          * before the overlay is taken down for it; see [checkTargetLeft].
          */
@@ -527,6 +542,19 @@ class AnalysisCoordinator(
     @Volatile
     private var polledPlacement: String? = null
 
+    /**
+     * Set by the poll thread when the accessibility data had a gap (service disconnected or
+     * restarted, or no read for [ACCESSIBILITY_GAP_MS]); consumed by the worker in
+     * [processAccessibilityPositions]. See [noteAccessibilityContinuity].
+     */
+    private val accessibilityGap = AtomicBoolean(false)
+    /** Poll thread: whether the accessibility data was live on the last poll; null before any. */
+    @Volatile
+    private var accessibilityWasLive: Boolean? = null
+    /** Poll thread: [AccessibilityData.positionChangeCount] on the last poll. */
+    @Volatile
+    private var lastSeenChangeCount = 0
+
     /** Placement whose search last gave no analysis, and how often it was retried. Worker only. */
     private var failedPlacement: String? = null
     private var failedRetries = 0
@@ -561,6 +589,9 @@ class AnalysisCoordinator(
         ScreenCaptureService.listener = frameListener
         accessibilityFrameSeen = false
         polledPlacement = null
+        accessibilityGap.set(false)
+        accessibilityWasLive = null
+        lastSeenChangeCount = 0
         accessibilityPoller = Executors.newSingleThreadScheduledExecutor { r ->
             Thread(r, "analysis-a11y-poll").apply { isDaemon = true }
         }.also {
@@ -834,7 +865,7 @@ class AnalysisCoordinator(
      * from move inference, or from [resyncSideToMove] when no move can be inferred.
      */
     private fun checkTurnTrackingSources() {
-        val unavailable = AccessibilityData.whiteToMove == null && AccessibilityData.trackedFen == null
+        val unavailable = freshWhiteToMove() == null && AccessibilityData.trackedFen == null
         if (unavailable == turnSourcesUnavailable) return
         turnSourcesUnavailable = unavailable
         if (unavailable) {
@@ -853,7 +884,7 @@ class AnalysisCoordinator(
      * Only when there is no usable previous state is it assumed to be the user's turn.
      */
     private fun resyncSideToMove(placement: String, prevFen: String?, userIsWhite: Boolean): Boolean {
-        AccessibilityData.whiteToMove?.let { return it }
+        freshWhiteToMove()?.let { return it }
         val tracked = AccessibilityData.trackedFen
         if (tracked != null && tracked.substringBefore(' ') == placement) {
             return sideToMoveIsWhite(tracked)
@@ -869,6 +900,25 @@ class AnalysisCoordinator(
         }
         Log.d(TAG, "No side-to-move source and no usable previous position; assuming the user's turn")
         return userIsWhite
+    }
+
+    /**
+     * [AccessibilityData.whiteToMove] if it still follows the board, else null. The service
+     * only writes it on reads that find the move list, so it goes stale when the move list
+     * disappears (rematch, another screen, a scrolled-away list) or reads stop altogether
+     * (service disconnected). A stale value is worse than none: it may describe the position
+     * several plies ago. Without it the side to move comes from move inference (the side that
+     * actually moved) or [resyncSideToMove]'s fallbacks. Any thread.
+     */
+    private fun freshWhiteToMove(): Boolean? {
+        val value = AccessibilityData.whiteToMove ?: return null
+        val updatedAt = AccessibilityData.whiteToMoveUpdatedAt
+        val age = System.currentTimeMillis() - updatedAt
+        if (age < 0 || age > WHITE_TO_MOVE_MAX_AGE_MS) return null
+        // The board was read again since, without the move list: the value is from before.
+        // (Called per frame, so not logged here; checkTurnTrackingSources logs the change.)
+        if (AccessibilityData.lastUpdateTime - updatedAt > WHITE_TO_MOVE_MAX_LAG_MS) return null
+        return value
     }
 
     /**
@@ -1197,6 +1247,7 @@ class AnalysisCoordinator(
         try {
             if (!running.get()) return
             checkTargetLeft()
+            noteAccessibilityContinuity()
             if (!accessibilityFrameSeen) return
             val live = liveAccessibilityPlacement() ?: return
             if (live == polledPlacement) return
@@ -1224,6 +1275,67 @@ class AnalysisCoordinator(
             // An exception escaping a scheduled task would silently end the polling.
             Log.w(TAG, "Accessibility poll failed", e)
         }
+    }
+
+    /**
+     * Poll thread: notices a gap in the accessibility data, so the worker does not take the
+     * board for unchanged across it ([handleAccessibilityGap]). A gap is the data coming back
+     * after it was not live (service disconnected, or no read for [ACCESSIBILITY_GAP_MS]), or
+     * [AccessibilityData.positionChangeCount] going down, which only happens when the data was
+     * cleared (service restarted) between two polls.
+     */
+    private fun noteAccessibilityContinuity() {
+        val count = AccessibilityData.positionChangeCount
+        val live = AccessibilityData.serviceConnected && AccessibilityData.isRecent(ACCESSIBILITY_GAP_MS)
+        val wasLive = accessibilityWasLive
+        val reset = live && count < lastSeenChangeCount
+        if ((live && wasLive == false) || reset) {
+            accessibilityGap.set(true)
+            Log.i(TAG, "Accessibility data back after a gap" + if (reset) " (service data was reset)" else "")
+        }
+        accessibilityWasLive = live
+        lastSeenChangeCount = count
+    }
+
+    /**
+     * Worker thread, on the first accessibility read after a gap ([noteAccessibilityContinuity]).
+     * The board may have changed any number of plies while no data came in. If [placement] is
+     * the tracked position, nothing was missed. If it is one move (or the next plies of a
+     * followed mate) from it, the usual move tracking handles it. Otherwise the tracked game
+     * state is void: it is dropped, and [placement] is taken up like a game joined in progress
+     * (resync with the side to move from the accessibility data, not from the position before
+     * the gap). Either way [stablePlacement] is forgotten, so the placement is looked at again
+     * instead of being skipped as the one already handled.
+     */
+    private fun handleAccessibilityGap(placement: String) {
+        polledPlacement = null
+        crossCheckedPlacement = null
+        crossCheckContrary = 0
+        guardedPlacement = null
+        guardedCount = 0
+        lineHoldSinceMs = 0L
+        val cur = currentFen?.substringBefore(' ')
+        if (placement == cur && placement == stablePlacement) {
+            Log.d(TAG, "Accessibility gap: board unchanged")
+            return
+        }
+        stablePlacement = null
+        if (cur != null && placement != cur && moveFromCurrent(placement) == null && !isMateLineJump(placement)) {
+            Log.i(TAG, "Accessibility gap: board changed by more than one move; starting over from $placement")
+            previousFen = null
+            previousAnalysis = null
+            currentFen = null
+            currentAnalyses = null
+            lastMove = null
+            lastClassified = null
+            lastUserClassified = null
+            mateLine = null
+            mateDelivered = false
+            lastCommittedMate = null
+            consecutiveSameSideMoves = 0
+            lastInferredMoverWasWhite = null
+        }
+        premovePreviewPlacement = null
     }
 
     /**
@@ -1535,6 +1647,8 @@ class AnalysisCoordinator(
      * otherwise null (the vision pipeline is used instead).
      */
     private fun freshAccessibilityPositions(): Map<String, Char>? {
+        // Positions of a service that is gone are frozen, whatever their age says.
+        if (!AccessibilityData.serviceConnected) return null
         val maxAge = if (AccessibilityData.targetPackageVisible) ACCESSIBILITY_MAX_AGE_VISIBLE_MS
                      else ACCESSIBILITY_MAX_AGE_MS
         if (!AccessibilityData.isRecent(maxAge)) return null
@@ -1632,7 +1746,7 @@ class AnalysisCoordinator(
         } else {
             // Side to move: keep the tracked side if known, otherwise default to white. The actual
             // mover is recovered by move inference in onPositionChanged once a move is diffed.
-            val whiteToMove = AccessibilityData.whiteToMove
+            val whiteToMove = freshWhiteToMove()
                 ?: currentFen?.let { sideToMoveIsWhite(it) }
                 ?: true
             fen = try {
@@ -1649,6 +1763,7 @@ class AnalysisCoordinator(
             Log.w(TAG, "Ignoring malformed accessibility placement: $placement")
             return
         }
+        if (accessibilityGap.getAndSet(false)) handleAccessibilityGap(placement)
         // Between frames ([pollAccessibility]) only an ordinary move is taken.
         if (clearMoveOnly && !isClearMoveFromCurrent(placement, reportedOrientation)) return
 
@@ -1694,10 +1809,16 @@ class AnalysisCoordinator(
             setOrientation(reportedOrientation, CONFIDENCE_HIGH, "accessibility service", absolute = true)
             return
         }
-        if (board == null) return
+        if (board == null) {
+            orientationFromViewTree()
+            return
+        }
         if (placement == crossCheckedPlacement && orientationConfidence == CONFIDENCE_HIGH) return
 
-        val seen = orientationFromScreen(board, positions) ?: return
+        val seen = orientationFromScreen(board, positions) ?: run {
+            orientationFromViewTree()
+            return
+        }
         val locked = whiteAtBottom
         if (locked != null && seen != locked && orientationConfidence == CONFIDENCE_HIGH) {
             // A confirmed orientation needs the contrary evidence on consecutive frames.
@@ -1707,6 +1828,21 @@ class AnalysisCoordinator(
         crossCheckContrary = 0
         setOrientation(seen, CONFIDENCE_HIGH, "screen cross-check of accessibility data", absolute = true)
         crossCheckedPlacement = placement
+    }
+
+    /**
+     * Last resort while no orientation is known at all: the orientation the view tree's piece
+     * bounds show ([AccessibilityData.detectedWhiteAtBottom]), before the service has seen it on
+     * the two reads it needs to report it as [AccessibilityData.userPlaysWhite]. Joining a game
+     * in progress used to leave the position unanalysed until then (or for good, when the screen
+     * cross-check could not tell: no board located, or too few pieces left), as
+     * [onPositionChanged] does not draw a position other than the start without an orientation.
+     * Taken with normal confidence only, so the first real evidence overrides it.
+     */
+    private fun orientationFromViewTree() {
+        if (whiteAtBottom != null) return
+        val detected = AccessibilityData.detectedWhiteAtBottom ?: return
+        setOrientation(detected, CONFIDENCE_NORMAL, "view tree piece bounds", absolute = true)
     }
 
     /**
@@ -2622,10 +2758,22 @@ class AnalysisCoordinator(
         // The starting position is always white's move. The service only updates its
         // side-to-move while the move list has moves, so at a rematch it still holds the value
         // of the game before.
-        var sideToMove = if (placement == START_PLACEMENT) true else AccessibilityData.whiteToMove ?: whiteToMove
+        var sideToMove = if (placement == START_PLACEMENT) true else freshWhiteToMove() ?: whiteToMove
         castlingRights = castlingFromPlacement(board)
         halfMoveClock = 0
         fullMoveNumber = 1
+        // Joining a game in progress: the placement alone overstates the castling rights (a king
+        // or rook that moved and went back home has lost them, and the engine would suggest an
+        // illegal castling) and knows no move counters. The tracker's FEN knows them when it
+        // describes this very placement.
+        val tracked = AccessibilityData.trackedFen
+        if (placement != START_PLACEMENT && tracked != null && tracked.substringBefore(' ') == placement) {
+            val f = fenFields(tracked)
+            val allowed = castlingRights
+            castlingRights = f[2].filter { it in allowed }
+            halfMoveClock = f[4].toIntOrNull()?.coerceAtLeast(0) ?: 0
+            fullMoveNumber = f[5].toIntOrNull()?.coerceAtLeast(1) ?: 1
+        }
         lastUserClassified = null
         // The move that led here is unknown, so a reaction to an earlier move no longer applies.
         postClearCoachMessage()
