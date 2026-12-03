@@ -35,10 +35,8 @@ import com.chesstrainer.app.vision.TemplateManager
 import com.chesstrainer.app.vision.TemplateMatchingClassifier
 import com.chesstrainer.app.vision.Templates
 import java.io.File
-import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
-import java.lang.ref.WeakReference
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -83,8 +81,6 @@ class AnalysisCoordinator(
 
     companion object {
         private const val TAG = "AnalysisCoordinator"
-
-        private val WS = Regex("\\s+")
 
         const val DEFAULT_DEPTH = 18
 
@@ -375,7 +371,7 @@ class AnalysisCoordinator(
     private var candidatePlacement: String? = null
     private var candidateCount = 0
     private var stablePlacement: String? = null
-    private val candidateHistory = HashMap<String, Int>()
+    private var candidateHistory = HashMap<String, Int>()
     private var candidateFramesSinceStable = 0
     private var missedFrames = 0
     private var boardVisible = false
@@ -540,7 +536,7 @@ class AnalysisCoordinator(
     private var landscapeBounds: RectF? = null
 
     /** Overlay instance that last received the board bounds. Main thread only. */
-    private var boundsDeliveredTo: WeakReference<OverlayService>? = null
+    private var boundsDeliveredTo: OverlayService? = null
 
     // -------------------------------------------------------------------------------------
     // Lifecycle
@@ -657,9 +653,6 @@ class AnalysisCoordinator(
         } catch (e: RuntimeException) {
             Log.e(TAG, "Template building crashed", e)
             null
-        } catch (e: OutOfMemoryError) {
-            Log.e(TAG, "Template building ran out of memory", e)
-            null
         }
         if (result == null) {
             // Not an error for the user: recognition keeps working without templates.
@@ -684,11 +677,7 @@ class AnalysisCoordinator(
         val file = AtomicFile(File(appContext.filesDir, TEMPLATES_FILE))
         templates = try {
             Templates.deserialize(file.readFully().toString(Charsets.UTF_8))
-        } catch (e: FileNotFoundException) {
-            null
-        } catch (e: Exception) {
-            Log.w(TAG, "Discarding unreadable templates", e)
-            file.delete()
+        } catch (e: IOException) {
             null
         }
         lastHintStatus = STATUS_LOOKING
@@ -697,22 +686,14 @@ class AnalysisCoordinator(
 
     private fun saveTemplates(t: Templates) {
         val file = AtomicFile(File(appContext.filesDir, TEMPLATES_FILE))
-        val bytes = try {
-            t.serialize().toByteArray(Charsets.UTF_8)
-        } catch (e: RuntimeException) {
-            Log.e(TAG, "Could not serialize templates", e)
-            return
-        }
         var out: FileOutputStream? = null
         try {
             out = file.startWrite()
-            out.write(bytes)
+            out.write(t.serialize().toByteArray(Charsets.UTF_8))
             file.finishWrite(out)
-            out = null
         } catch (e: IOException) {
             Log.e(TAG, "Could not save templates", e)
-        } finally {
-            out?.let(file::failWrite)
+            if (out != null) file.failWrite(out)
         }
     }
 
@@ -732,6 +713,19 @@ class AnalysisCoordinator(
         val e = StockfishEngine(binary.absolutePath)
         engine = e
         postStatus(if (e.start()) "Engine ready" else "Engine failed to start")
+    }
+
+    private fun analyze(fen: String): AnalysisResult? {
+        val e = engine ?: return null
+        if (!running.get()) return null
+        if (!isAnalyzable(fen)) return null
+        val result = try {
+            e.analyze(fen, depth)
+        } catch (ex: RuntimeException) {
+            Log.e(TAG, "Analysis failed for $fen", ex)
+            null
+        }
+        return validatedAnalyses(fen, result?.let { listOf(it) })?.firstOrNull()
     }
 
     /**
@@ -909,7 +903,7 @@ class AnalysisCoordinator(
         // at all. A process that died is restarted by the next call on its own, but one that is
         // alive and no longer answering would fail every search from here on, leaving every
         // position without arrows. It is torn down so the retry starts a fresh process.
-        if (raw == null && running.get() && !positionStale && e.isReady()) {
+        if (raw == null && running.get() && e.isReady()) {
             Log.w(TAG, "Engine is alive but gave no answer; restarting it")
             try {
                 e.quit()
@@ -1056,7 +1050,6 @@ class AnalysisCoordinator(
         // The whole mate: premoves are only drawn from a PV that holds every move of it.
         val needed = 2 * mate - 1
         var pv = best.pv.takeWhile { isUciMove(it) }
-        val initialSize = pv.size
         if (pv.isEmpty() || pv[0] != best.bestMove || pv.size >= needed) return best
         val stepMs = if (searchMs <= FAST_MOVETIME_MS) MATE_PV_STEP_MS / 2 else MATE_PV_STEP_MS
         val deadline = SystemClock.elapsedRealtime() + stepMs * MATE_PV_MAX_ROUNDS
@@ -1106,7 +1099,7 @@ class AnalysisCoordinator(
             // The whole mate is 2 * mate - 1 plies; nothing after the mating move belongs to it.
             pv = (pv + tail).take(2 * mate - 1)
         }
-        if (pv.size <= initialSize) {
+        if (pv.size <= best.pv.size) {
             Log.w(TAG, "Mate in $mate but the PV has only ${best.pv.size} moves and could not be extended: $fen")
             return best
         }
@@ -1268,7 +1261,8 @@ class AnalysisCoordinator(
             engine?.interruptSearch()
         }
         mainHandler.post {
-            OverlayService.instance?.let { it.clearSuggestion(); it.clearOpponentBadge() }
+            OverlayService.instance?.clearSuggestion()
+            OverlayService.instance?.clearOpponentBadge()
         }
         submit {
             if (!running.get()) return@submit
@@ -1400,7 +1394,6 @@ class AnalysisCoordinator(
                 task()
                 workerFailures = 0
             } catch (t: Exception) {
-                if (t is InterruptedException) Thread.currentThread().interrupt()
                 Log.e(TAG, "Worker task failed", t)
                 recoverFromWorkerFailure()
             } catch (e: OutOfMemoryError) {
@@ -2340,9 +2333,8 @@ class AnalysisCoordinator(
             // certainly the arrow graphics being read as pieces. Accessibility data is exact
             // and never sees the overlay, so there such a difference is real (e.g. a capture and
             // recapture seen as one change) and must resync instead of being dropped.
-            val good = lastKnownGoodFen
-            if (!fromAccessibility && placement != START_PLACEMENT && good != null) {
-                val goodPlacement = good.substringBefore(' ')
+            if (!fromAccessibility && placement != START_PLACEMENT && lastKnownGoodFen != null) {
+                val goodPlacement = lastKnownGoodFen!!.substringBefore(' ')
                 val goodBoard = parsePlacement(goodPlacement)
                 if (goodBoard != null) {
                     var diffs = 0
@@ -2628,7 +2620,7 @@ class AnalysisCoordinator(
         // The starting position is always white's move. The service only updates its
         // side-to-move while the move list has moves, so at a rematch it still holds the value
         // of the game before.
-        var sideToMove = if (placement == START_PLACEMENT) true else (AccessibilityData.whiteToMove.takeIf { AccessibilityData.isRecent() }) ?: whiteToMove
+        var sideToMove = if (placement == START_PLACEMENT) true else AccessibilityData.whiteToMove ?: whiteToMove
         castlingRights = castlingFromPlacement(board)
         halfMoveClock = 0
         fullMoveNumber = 1
@@ -2799,7 +2791,7 @@ class AnalysisCoordinator(
             .toMutableList()
 
         if (suggestions.isEmpty()) {
-            if (mateLine == null) postOverlayClear()
+            postOverlayClear()
             return
         }
 
@@ -2883,9 +2875,8 @@ class AnalysisCoordinator(
         postMultiSuggestion(suggestions, flipped)
         // Remember what is on screen so the same position is not re-analysed right away. The
         // age counts from the search: redrawing a reused analysis must not extend its life.
-        val key = positionKey(fen)
-        if (analyses !== shownAnalyses || shownKey != key) {
-            shownKey = key
+        if (analyses !== shownAnalyses || shownKey != positionKey(fen)) {
+            shownKey = positionKey(fen)
             shownAtMs = SystemClock.elapsedRealtime()
             shownAnalyses = analyses
         }
@@ -3018,7 +3009,7 @@ class AnalysisCoordinator(
         for ((row, rankText) in ranks.withIndex()) {
             var file = 0
             for (c in rankText) {
-                if (c in '1'..'8') {
+                if (c.isDigit()) {
                     file += c - '0'
                 } else {
                     if (c == king && file in 0..7) return "${'a' + file}${8 - row}"
@@ -3075,7 +3066,8 @@ class AnalysisCoordinator(
             lastCommittedMate = null
         }
         mainHandler.post {
-            OverlayService.instance?.let { it.clearSuggestion(); it.clearOpponentBadge() }
+            OverlayService.instance?.clearSuggestion()
+            OverlayService.instance?.clearOpponentBadge()
         }
     }
 
@@ -3106,12 +3098,11 @@ class AnalysisCoordinator(
      *   plus one other move is such a position for certain and is not held back at all.
      */
     private fun holdMateLine(placement: String, after: CharArray, prevFen: String?, userIsWhite: Boolean): Boolean {
-        val line = mateLine ?: run { lineHoldSinceMs = 0L; return false }
-        if (placement == START_PLACEMENT) { lineHoldSinceMs = 0L; return false }
-        val before = prevFen?.let { parsePlacement(it.substringBefore(' ')) }
-            ?: run { lineHoldSinceMs = 0L; return false }
+        val line = mateLine ?: return false
+        if (placement == START_PLACEMENT) return false
+        val before = prevFen?.let { parsePlacement(it.substringBefore(' ')) } ?: return false
         val changed = (0 until 64).filter { before[it] != after[it] }
-        if (changed.isEmpty() || changed.size > LINE_HOLD_MAX_SQUARES) { lineHoldSinceMs = 0L; return false }
+        if (changed.isEmpty() || changed.size > LINE_HOLD_MAX_SQUARES) return false
 
         // The PV starts with a move of the user, so after an odd number of plies the opponent
         // is to move.
@@ -3132,7 +3123,7 @@ class AnalysisCoordinator(
         for (k in 0 until MAX_MATE_CATCH_UP_PLIES) {
             val uci = line.pv.getOrNull(line.played + k) ?: break
             board = applyUci(board, uci)?.second ?: break
-            if (MoveInference.infer(board, after, -1) != null) { lineHoldSinceMs = 0L; return false }
+            if (MoveInference.infer(board, after, -1) != null) return false
         }
 
         val now = SystemClock.elapsedRealtime()
@@ -3140,7 +3131,6 @@ class AnalysisCoordinator(
         val heldFor = now - lineHoldSinceMs
         if (heldFor >= LINE_HOLD_MS) {
             Log.d(TAG, "MateLine: unexplained board still there after $heldFor ms, giving the line up: $placement")
-            lineHoldSinceMs = 0L
             return false
         }
         Log.d(TAG, "MateLine: unexplained board change held back ($heldFor ms, ${changed.size} squares), " +
@@ -3442,10 +3432,7 @@ class AnalysisCoordinator(
     }
 
     private fun postOpponentBadge(square: String, label: String, flipped: Boolean) {
-        mainHandler.post {
-            if (!running.get()) return@post
-            OverlayService.instance?.showOpponentBadge(square, label, flipped)
-        }
+        mainHandler.post { OverlayService.instance?.showOpponentBadge(square, label, flipped) }
     }
 
     private fun postClearOpponentBadge() {
@@ -3487,7 +3474,6 @@ class AnalysisCoordinator(
     private fun postOverlayThinking(searchMs: Int, keepArrows: Boolean = false) {
         val deadline = SystemClock.elapsedRealtime() + searchMs
         mainHandler.post {
-            if (!running.get()) return@post
             // Whatever the main thread's delay ate is taken off the countdown.
             val remaining = deadline - SystemClock.elapsedRealtime()
             OverlayService.instance?.showThinking(
@@ -3508,9 +3494,9 @@ class AnalysisCoordinator(
         if (portrait.isEmpty() && landscape.isEmpty()) return
         mainHandler.post {
             val overlay = OverlayService.instance ?: return@post
-            if (force || overlay !== boundsDeliveredTo?.get()) {
+            if (force || overlay !== boundsDeliveredTo) {
                 overlay.setBoardBounds(portrait, landscape)
-                boundsDeliveredTo = WeakReference(overlay)
+                boundsDeliveredTo = overlay
             }
         }
     }
@@ -3538,7 +3524,7 @@ class AnalysisCoordinator(
             val rank = 7 - rowIndex
             var file = 0
             for (c in row) {
-                if (c in '1'..'8') {
+                if (c.isDigit()) {
                     file += c - '0'
                 } else {
                     if (file > 7) return null
@@ -3564,7 +3550,7 @@ class AnalysisCoordinator(
     }
 
     private fun fenFields(fen: String): MutableList<String> {
-        val fields = fen.trim().split(WS).toMutableList()
+        val fields = fen.trim().split(Regex("\\s+")).toMutableList()
         while (fields.size < 6) {
             fields.add(
                 when (fields.size) {
