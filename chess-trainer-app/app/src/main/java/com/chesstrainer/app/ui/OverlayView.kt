@@ -929,6 +929,8 @@ class ArrowView(
     private var landscapeBounds: RectF? = null
 
     private var arrows: List<ArrowData> = emptyList()
+    /** [arrows] in draw order (highest rank first), computed in [setArrows]. */
+    private var arrowDrawOrder: List<ArrowData> = emptyList()
     /**
      * The user's later moves of the best line, in step order; drawn beneath the main arrow.
      * The chip of premoves[i] reads i + 2: the main arrow is move 1.
@@ -1062,6 +1064,7 @@ class ArrowView(
         val plan = all.filter { it.step > 1 && !it.isOpponentReply }.sortedBy { it.step }
         if (plan.isNotEmpty()) suggestions = suggestions.take(1)
         this.arrows = suggestions
+        arrowDrawOrder = suggestions.sortedByDescending { it.rank }
         premoves = plan.take(MAX_PREMOVES)
         opponentReplies = all.filter { it.isOpponentReply }
             .sortedBy { it.step }.take(MAX_OPPONENT_REPLIES)
@@ -1105,6 +1108,7 @@ class ArrowView(
         stopAdvancePulse()
         drawableCache.clear()
         arrows = emptyList()
+        arrowDrawOrder = emptyList()
         premoves = emptyList()
         opponentReplies = emptyList()
         super.onDetachedFromWindow()
@@ -1155,7 +1159,7 @@ class ArrowView(
             // Back to front: alternative moves, the opponent's expected replies (grey, dashed),
             // the user's premoves (teal; last step lowest, so the nearer steps lie on top), then
             // the move to play now, above everything else.
-            val drawOrder = arrows.sortedByDescending { it.rank }
+            val drawOrder = arrowDrawOrder
             val main = drawOrder.lastOrNull()
             for (arrow in drawOrder) if (arrow !== main) drawArrow(canvas, arrow, board, square)
             for (i in opponentReplies.indices.reversed()) {

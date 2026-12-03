@@ -2,6 +2,7 @@ package com.chesstrainer.app.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.Intent
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
@@ -132,45 +133,49 @@ class BoardAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null) return
-        val pkg = event.packageName?.toString() ?: return
-        // Our own overlay's events say nothing about the chess app.
-        if (pkg == packageName) return
+        try {
+            if (event == null) return
+            val pkg = event.packageName?.toString() ?: return
+            // Our own overlay's events say nothing about the chess app.
+            if (pkg == packageName) return
 
-        val type = event.eventType
-        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-        ) return
+            val type = event.eventType
+            if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+                type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            ) return
 
-        if (pkg != TARGET_PACKAGE) {
-            // Another window came to the front. Content changes elsewhere (such as the status
-            // bar clock) do not mean the chess app is gone.
-            if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-                // Transient system UI (notification shade, keyboard, volume, dialogs) should
-                // not wipe the game tracker.  Only schedule a deferred reset for real app switches.
-                val isTransient = pkg in TRANSIENT_SYSTEM_PACKAGES ||
-                    TRANSIENT_SYSTEM_PREFIXES.any { prefix -> pkg.startsWith(prefix) }
-                if (!isTransient) {
-                    // Defer the reset — if chess.com reappears within TARGET_LEFT_DELAY_MS the
-                    // pending reset is cancelled and the game tracker survives.
-                    if (!targetLeftPending) {
-                        targetLeftPending = true
-                        handler.postDelayed(targetLeftRunnable, TARGET_LEFT_DELAY_MS)
+            if (pkg != TARGET_PACKAGE) {
+                // Another window came to the front. Content changes elsewhere (such as the status
+                // bar clock) do not mean the chess app is gone.
+                if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                    // Transient system UI (notification shade, keyboard, volume, dialogs) should
+                    // not wipe the game tracker.  Only schedule a deferred reset for real app switches.
+                    val isTransient = pkg in TRANSIENT_SYSTEM_PACKAGES ||
+                        TRANSIENT_SYSTEM_PREFIXES.any { prefix -> pkg.startsWith(prefix) }
+                    if (!isTransient) {
+                        // Defer the reset — if chess.com reappears within TARGET_LEFT_DELAY_MS the
+                        // pending reset is cancelled and the game tracker survives.
+                        if (!targetLeftPending) {
+                            targetLeftPending = true
+                            handler.postDelayed(targetLeftRunnable, TARGET_LEFT_DELAY_MS)
+                        }
                     }
                 }
+                return
             }
-            return
-        }
 
-        // Chess.com is visible — cancel any pending target-left reset.
-        if (targetLeftPending) {
-            targetLeftPending = false
-            handler.removeCallbacks(targetLeftRunnable)
-        }
+            // Chess.com is visible — cancel any pending target-left reset.
+            if (targetLeftPending) {
+                targetLeftPending = false
+                handler.removeCallbacks(targetLeftRunnable)
+            }
 
-        AccessibilityData.targetPackageVisible = true
-        val wait = lastReadTime + MIN_INTERVAL_MS - SystemClock.uptimeMillis()
-        if (wait > 0) scheduleRead(wait) else readBoard()
+            AccessibilityData.targetPackageVisible = true
+            val wait = lastReadTime + MIN_INTERVAL_MS - SystemClock.uptimeMillis()
+            if (wait > 0) scheduleRead(wait) else readBoard()
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Accessibility event handling failed", e)
+        }
     }
 
     private fun readBoard() {
@@ -227,9 +232,16 @@ class BoardAccessibilityService : AccessibilityService() {
         try {
             val active = rootInActiveWindow
             if (active != null) {
-                activePackage = active.packageName?.toString()
-                if (activePackage == TARGET_PACKAGE) return active
-                active.recycle()
+                var returned = false
+                try {
+                    activePackage = active.packageName?.toString()
+                    if (activePackage == TARGET_PACKAGE) {
+                        returned = true
+                        return active
+                    }
+                } finally {
+                    if (!returned) active.recycle()
+                }
             }
         } catch (e: RuntimeException) {
             Log.w(TAG, "Could not read the active window", e)
@@ -244,18 +256,19 @@ class BoardAccessibilityService : AccessibilityService() {
                 windowCount++
                 if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
                 val root = window.root ?: continue
-                if (root.packageName?.toString() != TARGET_PACKAGE) {
-                    root.recycle()
-                    continue
-                }
-                window.getBoundsInScreen(bounds)
-                val area = bounds.width().toLong() * bounds.height()
-                if (area > bestArea) {
-                    best?.recycle()
-                    best = root
-                    bestArea = area
-                } else {
-                    root.recycle()
+                var kept = false
+                try {
+                    if (root.packageName?.toString() != TARGET_PACKAGE) continue
+                    window.getBoundsInScreen(bounds)
+                    val area = bounds.width().toLong() * bounds.height()
+                    if (area > bestArea) {
+                        best?.recycle()
+                        best = root
+                        kept = true
+                        bestArea = area
+                    }
+                } finally {
+                    if (!kept) root.recycle()
                 }
             }
         } catch (e: RuntimeException) {
@@ -567,6 +580,13 @@ class BoardAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         Log.w(TAG, "Accessibility service interrupted")
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        handler.removeCallbacksAndMessages(null)
+        readScheduled = false
+        targetLeftPending = false
+        return super.onUnbind(intent)
     }
 
     override fun onDestroy() {

@@ -82,6 +82,8 @@ class AnalysisCoordinator(
     companion object {
         private const val TAG = "AnalysisCoordinator"
 
+        private val WS = Regex("\\s+")
+
         const val DEFAULT_DEPTH = 18
 
         /** Number of engine lines (Multi-PV) shown as suggestions. */
@@ -590,8 +592,7 @@ class AnalysisCoordinator(
             resetGameState()
         }
         mainHandler.post {
-            OverlayService.instance?.clearSuggestion()
-            OverlayService.instance?.clearOpponentBadge()
+            OverlayService.instance?.let { it.clearSuggestion(); it.clearOpponentBadge() }
             boundsDeliveredTo = null
         }
     }
@@ -903,7 +904,7 @@ class AnalysisCoordinator(
         // at all. A process that died is restarted by the next call on its own, but one that is
         // alive and no longer answering would fail every search from here on, leaving every
         // position without arrows. It is torn down so the retry starts a fresh process.
-        if (raw == null && running.get() && e.isReady()) {
+        if (raw == null && running.get() && !positionStale && e.isReady()) {
             Log.w(TAG, "Engine is alive but gave no answer; restarting it")
             try {
                 e.quit()
@@ -1261,8 +1262,7 @@ class AnalysisCoordinator(
             engine?.interruptSearch()
         }
         mainHandler.post {
-            OverlayService.instance?.clearSuggestion()
-            OverlayService.instance?.clearOpponentBadge()
+            OverlayService.instance?.let { it.clearSuggestion(); it.clearOpponentBadge() }
         }
         submit {
             if (!running.get()) return@submit
@@ -1394,6 +1394,7 @@ class AnalysisCoordinator(
                 task()
                 workerFailures = 0
             } catch (t: Exception) {
+                if (t is InterruptedException) Thread.currentThread().interrupt()
                 Log.e(TAG, "Worker task failed", t)
                 recoverFromWorkerFailure()
             } catch (e: OutOfMemoryError) {
@@ -2333,8 +2334,9 @@ class AnalysisCoordinator(
             // certainly the arrow graphics being read as pieces. Accessibility data is exact
             // and never sees the overlay, so there such a difference is real (e.g. a capture and
             // recapture seen as one change) and must resync instead of being dropped.
-            if (!fromAccessibility && placement != START_PLACEMENT && lastKnownGoodFen != null) {
-                val goodPlacement = lastKnownGoodFen!!.substringBefore(' ')
+            val good = lastKnownGoodFen
+            if (!fromAccessibility && placement != START_PLACEMENT && good != null) {
+                val goodPlacement = good.substringBefore(' ')
                 val goodBoard = parsePlacement(goodPlacement)
                 if (goodBoard != null) {
                     var diffs = 0
@@ -2791,7 +2793,7 @@ class AnalysisCoordinator(
             .toMutableList()
 
         if (suggestions.isEmpty()) {
-            postOverlayClear()
+            if (mateLine == null) postOverlayClear()
             return
         }
 
@@ -3009,7 +3011,7 @@ class AnalysisCoordinator(
         for ((row, rankText) in ranks.withIndex()) {
             var file = 0
             for (c in rankText) {
-                if (c.isDigit()) {
+                if (c in '1'..'8') {
                     file += c - '0'
                 } else {
                     if (c == king && file in 0..7) return "${'a' + file}${8 - row}"
@@ -3066,8 +3068,7 @@ class AnalysisCoordinator(
             lastCommittedMate = null
         }
         mainHandler.post {
-            OverlayService.instance?.clearSuggestion()
-            OverlayService.instance?.clearOpponentBadge()
+            OverlayService.instance?.let { it.clearSuggestion(); it.clearOpponentBadge() }
         }
     }
 
@@ -3098,11 +3099,11 @@ class AnalysisCoordinator(
      *   plus one other move is such a position for certain and is not held back at all.
      */
     private fun holdMateLine(placement: String, after: CharArray, prevFen: String?, userIsWhite: Boolean): Boolean {
-        val line = mateLine ?: return false
-        if (placement == START_PLACEMENT) return false
-        val before = prevFen?.let { parsePlacement(it.substringBefore(' ')) } ?: return false
+        val line = mateLine ?: run { lineHoldSinceMs = 0L; return false }
+        if (placement == START_PLACEMENT) { lineHoldSinceMs = 0L; return false }
+        val before = prevFen?.let { parsePlacement(it.substringBefore(' ')) } ?: run { lineHoldSinceMs = 0L; return false }
         val changed = (0 until 64).filter { before[it] != after[it] }
-        if (changed.isEmpty() || changed.size > LINE_HOLD_MAX_SQUARES) return false
+        if (changed.isEmpty() || changed.size > LINE_HOLD_MAX_SQUARES) { lineHoldSinceMs = 0L; return false }
 
         // The PV starts with a move of the user, so after an odd number of plies the opponent
         // is to move.
@@ -3123,7 +3124,7 @@ class AnalysisCoordinator(
         for (k in 0 until MAX_MATE_CATCH_UP_PLIES) {
             val uci = line.pv.getOrNull(line.played + k) ?: break
             board = applyUci(board, uci)?.second ?: break
-            if (MoveInference.infer(board, after, -1) != null) return false
+            if (MoveInference.infer(board, after, -1) != null) { lineHoldSinceMs = 0L; return false }
         }
 
         val now = SystemClock.elapsedRealtime()
@@ -3131,6 +3132,7 @@ class AnalysisCoordinator(
         val heldFor = now - lineHoldSinceMs
         if (heldFor >= LINE_HOLD_MS) {
             Log.d(TAG, "MateLine: unexplained board still there after $heldFor ms, giving the line up: $placement")
+            lineHoldSinceMs = 0L
             return false
         }
         Log.d(TAG, "MateLine: unexplained board change held back ($heldFor ms, ${changed.size} squares), " +
@@ -3524,7 +3526,7 @@ class AnalysisCoordinator(
             val rank = 7 - rowIndex
             var file = 0
             for (c in row) {
-                if (c.isDigit()) {
+                if (c in '1'..'8') {
                     file += c - '0'
                 } else {
                     if (file > 7) return null
@@ -3550,7 +3552,7 @@ class AnalysisCoordinator(
     }
 
     private fun fenFields(fen: String): MutableList<String> {
-        val fields = fen.trim().split(Regex("\\s+")).toMutableList()
+        val fields = fen.trim().split(WS).toMutableList()
         while (fields.size < 6) {
             fields.add(
                 when (fields.size) {

@@ -9,6 +9,7 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -109,7 +110,7 @@ class StockfishEngine(private val binaryPath: String) {
 
     private val analysisLock = ReentrantLock()
     private val stateLock = Any()
-    private val writeLock = Any()
+    private val writeLock = ReentrantLock()
 
     @Volatile private var process: Process? = null
     @Volatile private var writer: BufferedWriter? = null
@@ -121,7 +122,7 @@ class StockfishEngine(private val binaryPath: String) {
     /** Hash size (MB) the next launch asks for. Only ever reduced. */
     @Volatile private var targetHashMb = ENGINE_HASH_MB
     /** Incremented by every [quit], so a search can tell a requested shutdown from a death. */
-    @Volatile private var quitCount = 0
+    private val quitCount = AtomicInteger(0)
     /** Set when the process died on its own during the current search. Guarded by [analysisLock]. */
     private var searchDied = false
 
@@ -331,13 +332,13 @@ class StockfishEngine(private val binaryPath: String) {
             // smaller hash table) and the same position searched again, so that a killed engine
             // costs a delay and not the answer.
             repeat(2) { attempt ->
-                val quitsBefore = quitCount
+                val quitsBefore = quitCount.get()
                 searchDied = false
                 val results = searchOnce(fen, depth, lineCount, moves, moveTimeMs)
                 if (results != null) return results
                 // Nothing to retry if the engine is alive, was shut down on purpose, or the
                 // calling thread is being stopped.
-                if (!searchDied || quitCount != quitsBefore || Thread.currentThread().isInterrupted) {
+                if (!searchDied || quitCount.get() != quitsBefore || Thread.currentThread().isInterrupted) {
                     return null
                 }
                 reduceHash("in use when the engine died during a search")
@@ -498,7 +499,9 @@ class StockfishEngine(private val binaryPath: String) {
 
     /** Interrupts the current search; the pending [analyze] call returns promptly. */
     fun stop() {
-        if (process?.isAlive == true) send("stop")
+        if (process?.isAlive == true && writeLock.tryLock(50, TimeUnit.MILLISECONDS)) {
+            try { send("stop") } finally { writeLock.unlock() }
+        }
     }
 
     /**
@@ -507,12 +510,14 @@ class StockfishEngine(private val binaryPath: String) {
      * "bestmove" that [analyzeMultiPv] picks up.
      */
     fun interruptSearch() {
-        if (initialized && process?.isAlive == true) send("stop")
+        if (initialized && process?.isAlive == true && writeLock.tryLock(50, TimeUnit.MILLISECONDS)) {
+            try { send("stop") } finally { writeLock.unlock() }
+        }
     }
 
     /** Asks the engine to exit and releases the process. */
     fun quit() {
-        quitCount++
+        quitCount.incrementAndGet()
         synchronized(stateLock) {
             val p = process ?: return
             if (p.isAlive) {
@@ -870,7 +875,7 @@ class StockfishEngine(private val binaryPath: String) {
 
     private fun deadlineAfter(ms: Long): Long = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(ms)
 
-    private fun send(command: String): Boolean = synchronized(writeLock) {
+    private fun send(command: String): Boolean = writeLock.withLock {
         val w = writer ?: return false
         try {
             w.write(command)
@@ -893,7 +898,16 @@ class StockfishEngine(private val binaryPath: String) {
     private fun shutdownProcess() {
         initialized = false
         hashMb = 0
-        synchronized(writeLock) {
+        process?.let { p ->
+            p.destroy()
+            try {
+                if (!p.waitFor(DESTROY_WAIT_MS, TimeUnit.MILLISECONDS)) p.destroyForcibly()
+            } catch (_: InterruptedException) {
+                p.destroyForcibly()
+                Thread.currentThread().interrupt()
+            }
+        }
+        writeLock.withLock {
             try {
                 writer?.close()
             } catch (_: IOException) {
@@ -908,13 +922,6 @@ class StockfishEngine(private val binaryPath: String) {
             try {
                 p.errorStream?.close()
             } catch (_: IOException) {
-            }
-            p.destroy()
-            try {
-                if (!p.waitFor(DESTROY_WAIT_MS, TimeUnit.MILLISECONDS)) p.destroyForcibly()
-            } catch (_: InterruptedException) {
-                p.destroyForcibly()
-                Thread.currentThread().interrupt()
             }
         }
         process = null
