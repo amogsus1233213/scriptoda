@@ -89,6 +89,7 @@ class StockfishEngine(private val binaryPath: String) {
         private const val DESTROY_WAIT_MS = 500L
         private const val POLL_INTERVAL_MS = 100L
         private const val ENGINE_THREADS = 6
+        private const val ENGINE_CONTEMPT = 75
         /** First hash size tried. See the class comment for the fallback. */
         private const val ENGINE_HASH_MB = 512
         /** The hash size is never reduced below this. */
@@ -150,7 +151,7 @@ class StockfishEngine(private val binaryPath: String) {
             when (launch(hash)) {
                 Launch.READY -> {
                     hashMb = hash
-                    Log.i(TAG, "Engine ready: Hash=$hash MB, Threads=$ENGINE_THREADS" +
+                    Log.i(TAG, "Engine ready: Hash=$hash MB, Threads=$ENGINE_THREADS, Contempt=$ENGINE_CONTEMPT" +
                         if (hash < ENGINE_HASH_MB) " (reduced from $ENGINE_HASH_MB MB)" else "")
                     return true
                 }
@@ -231,6 +232,8 @@ class StockfishEngine(private val binaryPath: String) {
                 shutdownProcess()
                 return Launch.FAILED
             }
+
+            send("setoption name Contempt value $ENGINE_CONTEMPT")
 
             // The engine allocates and clears the table while handling this option. When it
             // cannot, it prints an error and exits, or Android kills it; "isready" is answered
