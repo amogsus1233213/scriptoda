@@ -100,6 +100,8 @@ class BoardAccessibilityService : AccessibilityService() {
     private val targetLeftRunnable = Runnable {
         if (targetLeftPending) {
             targetLeftPending = false
+            Log.d(TAG, "targetLeftRunnable: checking if target really left " +
+                "(targetVisible=${AccessibilityData.targetPackageVisible}, onScreen=${isTargetOnScreen()})")
             // Another package's window event followed by two quiet seconds does not prove the
             // chess app is gone: launchers and system UI send such events while it stays in
             // front (gesture bar, taskbar, edge panels), and a board nobody touches is quiet.
@@ -108,6 +110,7 @@ class BoardAccessibilityService : AccessibilityService() {
                 Log.d(TAG, "Chess app still on screen; not resetting")
                 readBoard()
             } else {
+                Log.i(TAG, "targetLeftRunnable: target confirmed gone, resetting")
                 doTargetLeft()
             }
         }
@@ -163,6 +166,7 @@ class BoardAccessibilityService : AccessibilityService() {
                     val isTransient = pkg in TRANSIENT_SYSTEM_PACKAGES ||
                         TRANSIENT_SYSTEM_PREFIXES.any { prefix -> pkg.startsWith(prefix) }
                     if (!isTransient) {
+                        Log.d(TAG, "Non-target window state change: pkg=$pkg, scheduling target-left check")
                         // Defer the reset — if chess.com reappears within TARGET_LEFT_DELAY_MS the
                         // pending reset is cancelled and the game tracker survives.
                         if (!targetLeftPending) {
@@ -176,13 +180,17 @@ class BoardAccessibilityService : AccessibilityService() {
 
             // Chess.com is visible — cancel any pending target-left reset.
             if (targetLeftPending) {
+                Log.d(TAG, "Target app back; cancelling pending target-left reset")
                 targetLeftPending = false
                 handler.removeCallbacks(targetLeftRunnable)
             }
 
             AccessibilityData.targetPackageVisible = true
             val wait = lastReadTime + MIN_INTERVAL_MS - SystemClock.uptimeMillis()
-            if (wait > 0) scheduleRead(wait) else readBoard()
+            if (wait > 0) {
+                Log.v(TAG, "Event throttled: scheduling read in ${wait}ms")
+                scheduleRead(wait)
+            } else readBoard()
         } catch (e: RuntimeException) {
             Log.e(TAG, "Accessibility event handling failed", e)
         }
@@ -203,17 +211,27 @@ class BoardAccessibilityService : AccessibilityService() {
             AccessibilityData.lastRejectReason = "Board read failed: ${e.javaClass.simpleName}: ${e.message}"
         } finally {
             // Heartbeat; a sooner read scheduled by the read above is kept (see scheduleRead).
-            if (AccessibilityData.targetPackageVisible) scheduleRead(HEARTBEAT_MS)
+            if (AccessibilityData.targetPackageVisible) {
+                scheduleRead(HEARTBEAT_MS)
+            } else {
+                Log.d(TAG, "readBoard: target not visible, skipping heartbeat scheduling")
+            }
         }
     }
 
     private fun readBoardNow() {
-        val nodes = readTree() ?: return
+        val nodes = readTree()
+        if (nodes == null) {
+            Log.d(TAG, "readBoardNow: readTree returned null (target not on screen or empty tree)")
+            return
+        }
+        Log.d(TAG, "readBoardNow: got ${nodes.size} nodes from view tree")
         // The user's clock, for time pressure detection in AnalysisCoordinator. Null when the
         // tree shows no clock (untimed game, or not on a game screen).
         AccessibilityData.userTimeSeconds = ClockReader.userTimeSeconds(nodes)
         val result = parse(nodes)
         if (result.positions != null) {
+            Log.d(TAG, "readBoardNow: board parser found ${result.positions.size} pieces from ${result.boardNodesFound} board nodes")
             moveTrackingActive = false
             AccessibilityData.trackedFen = null
             publish(result)
@@ -222,8 +240,10 @@ class BoardAccessibilityService : AccessibilityService() {
             val moves = MoveListReader.extract(nodes)
             if (moves.isNotEmpty()) {
                 AccessibilityData.whiteToMove = !moves.last().isWhite
+                Log.d(TAG, "readBoardNow: side-to-move from move list: ${if (!moves.last().isWhite) "white" else "black"}")
             }
         } else {
+            Log.d(TAG, "readBoardNow: board parser found no positions (reject: ${result.rejectReason}), trying move list fallback")
             publishFromMoveList(nodes, result)
             // publishFromMoveList sets whiteToMove from game.white — do not overwrite it here.
         }
@@ -246,12 +266,15 @@ class BoardAccessibilityService : AccessibilityService() {
                 try {
                     activePackage = active.packageName?.toString()
                     if (activePackage == TARGET_PACKAGE) {
+                        Log.v(TAG, "findTargetRoot: found target in active window")
                         returned = true
                         return active
                     }
                 } finally {
                     if (!returned) active.recycle()
                 }
+            } else {
+                Log.d(TAG, "findTargetRoot: rootInActiveWindow is null")
             }
         } catch (e: RuntimeException) {
             Log.w(TAG, "Could not read the active window", e)
@@ -349,11 +372,16 @@ class BoardAccessibilityService : AccessibilityService() {
             // in front and we have valid positions from a recent successful read. Keep them
             // fresh so the coordinator does not treat them as stale and clear the overlay.
             if (lastPositions != null && AccessibilityData.detectedPositions != null) {
+                Log.d(TAG, "publish: no positions this read but prior data exists; refreshing timestamp")
                 AccessibilityData.confirm(AccessibilityData.detectedWhiteAtBottom)
+            } else {
+                Log.d(TAG, "publish: no positions and no prior data to keep fresh " +
+                    "(lastPositions=${lastPositions != null}, detectedPositions=${AccessibilityData.detectedPositions != null})")
             }
         } else if (positions == lastPositions) {
             // Same position: nothing to re-process, only keep it fresh for the coordinator.
             identicalReads++
+            Log.v(TAG, "publish: same position, identicalReads=$identicalReads")
             AccessibilityData.confirm(result.whiteAtBottom)
         } else {
             identicalReads = 1
@@ -411,10 +439,15 @@ class BoardAccessibilityService : AccessibilityService() {
 
         val extracted = MoveListReader.extract(nodes)
         if (extracted.isEmpty()) {
+            Log.d(TAG, "publishFromMoveList: no moves found in tree either — no board data at all")
             AccessibilityData.lastRejectReason = "No board nodes and no moves in tree"
             publish(parseResult)
             return
         }
+        Log.d(TAG, "publishFromMoveList: extracted ${extracted.size} moves, " +
+            "first=${extracted.first().let { "${it.moveNumber}${if (it.isWhite) "." else "..."} ${it.san}" }}, " +
+            "last=${extracted.last().let { "${it.moveNumber}${if (it.isWhite) "." else "..."} ${it.san}" }}, " +
+            "gameTracked=${game.appliedSan.size} moves")
 
         // Detect new game: compare the entire overlapping prefix of extracted moves against
         // appliedSan.  A rematch with the same opening move must still be caught.
@@ -559,6 +592,10 @@ class BoardAccessibilityService : AccessibilityService() {
     }
 
     private fun doTargetLeft() {
+        Log.i(TAG, "doTargetLeft: resetting all state — game tracker, orientation, positions")
+        Log.d(TAG, "doTargetLeft: prior state — moveTrackingActive=$moveTrackingActive, " +
+            "lastPositions=${lastPositions != null}, orientation=${lastOrientation}, " +
+            "gameMoves=${game.appliedSan.size}, targetVisible=${AccessibilityData.targetPackageVisible}")
         cancelScheduledRead()
         lastOrientation = null
         identicalOrientations = 0
@@ -567,6 +604,7 @@ class BoardAccessibilityService : AccessibilityService() {
         lastMoveCount = 0
         if (AccessibilityData.userPlaysWhite != null) Log.i(TAG, "Chess app left, user's colour unknown")
         AccessibilityData.onTargetLeft()
+        Log.i(TAG, "doTargetLeft: complete, all state cleared")
     }
 
     /**
@@ -604,10 +642,11 @@ class BoardAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        Log.w(TAG, "Accessibility service interrupted")
+        Log.w(TAG, "Accessibility service interrupted — system may be killing the service")
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        Log.w(TAG, "Accessibility service unbound — service being disconnected by system")
         handler.removeCallbacksAndMessages(null)
         readScheduled = false
         targetLeftPending = false
@@ -615,6 +654,7 @@ class BoardAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        Log.w(TAG, "Accessibility service being destroyed — will no longer read the board")
         handler.removeCallbacksAndMessages(null)
         readScheduled = false
         targetLeftPending = false

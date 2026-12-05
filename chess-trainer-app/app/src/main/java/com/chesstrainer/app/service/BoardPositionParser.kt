@@ -1,5 +1,6 @@
 package com.chesstrainer.app.service
 
+import android.util.Log
 import java.text.Normalizer
 import kotlin.math.abs
 import kotlin.math.max
@@ -35,6 +36,8 @@ private val Node.hasArea get() = width > 0 && height > 0
  * board cannot be placed or coloured, or when the result is not a plausible chess position.
  */
 object BoardPositionParser {
+
+    private const val TAG = "BoardParser"
 
     data class ParseResult(
         /** Square ("e4") to FEN letter (uppercase white, lowercase black); null if no usable board. */
@@ -118,12 +121,17 @@ object BoardPositionParser {
 
     fun parse(nodes: List<ViewTreeReader.NodeData>): ParseResult {
         val described = nodes.mapNotNull(::describe)
+        Log.d(TAG, "parse: ${nodes.size} nodes, ${described.size} described (piece/square candidates)")
         val squareGrid = fitGridToSquares(described)
+        if (squareGrid != null) {
+            Log.d(TAG, "parse: square grid found (reliable=${squareGrid.reliable}, whiteAtBottom=${squareGrid.whiteAtBottom})")
+        }
 
         // A FEN string is unambiguous, so it wins over piece descriptions.
         for (node in nodes) {
             val fen = listOfNotNull(node.text, node.contentDescription).firstNotNullOfOrNull(::findFen)
                 ?: continue
+            Log.d(TAG, "parse: found FEN string in node: $fen")
             return ParseResult(
                 positions = FenConverter.fenToPositions(fen),
                 fen = fen,
@@ -134,6 +142,9 @@ object BoardPositionParser {
         }
 
         val grid = squareGrid ?: fitGridToContainer(nodes, described)
+        if (grid == null && squareGrid == null) {
+            Log.d(TAG, "parse: no grid found (neither square-based nor container-based)")
+        }
         val board = mutableMapOf<String, Char>()
         var boardNodes = 0
         var conflicts = 0
@@ -178,6 +189,7 @@ object BoardPositionParser {
 
         val whiteAtBottom = grid?.takeIf { it.reliable }?.whiteAtBottom
         if (boardNodes == 0 && unresolved == 0 && conflicts == 0) {
+            Log.d(TAG, "parse: no piece data found in described nodes")
             return ParseResult(null, null, nodes.size, 0, whiteAtBottom)
         }
         val reject = when {
@@ -185,6 +197,8 @@ object BoardPositionParser {
             unresolved > 0 -> "$unresolved pieces could not be placed or coloured"
             else -> implausibility(board)
         }
+        Log.d(TAG, "parse: boardNodes=$boardNodes, conflicts=$conflicts, unresolved=$unresolved, " +
+            "pieces=${board.size}, reject=$reject")
         return ParseResult(
             positions = board.takeIf { reject == null },
             fen = null,
@@ -381,7 +395,10 @@ object BoardPositionParser {
      */
     private fun fitGridToSquares(described: List<Described>): Grid? {
         val candidates = described.filter { it.square != null && it.node.hasArea && isSquarish(it.node, 0.6) }
-        if (candidates.size < MIN_GRID_NODES) return null
+        if (candidates.size < MIN_GRID_NODES) {
+            Log.d(TAG, "fitGridToSquares: only ${candidates.size} square-naming nodes (need $MIN_GRID_NODES)")
+            return null
+        }
 
         val medianWidth = candidates.map { it.node.width }.median()
         val medianHeight = candidates.map { it.node.height }.median()
@@ -423,7 +440,10 @@ object BoardPositionParser {
         val pieces = described.filter {
             it.piece != null && it.square == null && it.node.hasArea && isSquarish(it.node, 0.6)
         }
-        if (pieces.size < MIN_CONTAINER_PIECES) return null
+        if (pieces.size < MIN_CONTAINER_PIECES) {
+            Log.d(TAG, "fitGridToContainer: only ${pieces.size} pieces without squares (need $MIN_CONTAINER_PIECES)")
+            return null
+        }
         val pieceSize = pieces.map { max(it.node.width, it.node.height) }.median()
 
         val board = nodes

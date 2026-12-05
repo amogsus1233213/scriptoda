@@ -1256,13 +1256,23 @@ class AnalysisCoordinator(
             // The frame path provides arrow bounds, but showing analysis without arrows is better
             // than showing nothing while the user waits for the screen capture to start.
             // The first frame that arrives will set accessibilityFrameSeen and provide bounds.
-            val live = liveAccessibilityPlacement() ?: return
+            val live = liveAccessibilityPlacement()
+            if (live == null) {
+                Log.v(TAG, "pollAccessibility: no live placement " +
+                    "(serviceConnected=${AccessibilityData.serviceConnected}, " +
+                    "isRecent=${AccessibilityData.isRecent()}, " +
+                    "positions=${AccessibilityData.detectedPositions != null})")
+                return
+            }
             if (!accessibilityFrameSeen) {
+                Log.d(TAG, "pollAccessibility: first accessibility data before screen frame — enabling a11y path")
                 // Mark that we have accessibility data; the next frame will enable the full path.
                 accessibilityFrameSeen = true
             }
             if (live == polledPlacement) return
+            Log.d(TAG, "pollAccessibility: new placement detected (was ${polledPlacement?.take(20)}, now ${live.take(20)})")
             if (!processing.compareAndSet(false, true)) {
+                Log.d(TAG, "pollAccessibility: worker busy, interrupting stale search")
                 interruptStaleSearch()
                 return
             }
@@ -1375,11 +1385,15 @@ class AnalysisCoordinator(
             return
         }
         if (!targetWasVisible) return
-        if (++targetGonePolls < TARGET_GONE_POLLS) return
+        targetGonePolls++
+        Log.d(TAG, "checkTargetLeft: target not on screen, gonePolls=$targetGonePolls/$TARGET_GONE_POLLS " +
+            "(targetVisible=${AccessibilityData.targetPackageVisible}, " +
+            "isRecent=${AccessibilityData.isRecent(ACCESSIBILITY_CONFIRMED_MS)})")
+        if (targetGonePolls < TARGET_GONE_POLLS) return
         targetWasVisible = false
         targetGonePolls = 0
         if (!running.get()) return
-        Log.d(TAG, "Chess app left the screen; clearing the overlay")
+        Log.w(TAG, "checkTargetLeft: target confirmed gone after $TARGET_GONE_POLLS polls; clearing overlay")
         if (searchingPlacement != null) {
             positionStale = true
             engine?.interruptSearch()
@@ -1707,13 +1721,23 @@ class AnalysisCoordinator(
     private fun noteAccessibilityBoard(found: Boolean) {
         if (found || AccessibilityData.isRecent(ACCESSIBILITY_CONFIRMED_MS) ||
             (AccessibilityData.targetPackageVisible && AccessibilityData.detectedPositions != null)) {
+            if (accessibilityMissedBoards > 0) {
+                Log.d(TAG, "noteAccessibilityBoard: resetting missed counter from $accessibilityMissedBoards to 0 " +
+                    "(found=$found, isRecent=${AccessibilityData.isRecent(ACCESSIBILITY_CONFIRMED_MS)}, " +
+                    "targetVisible=${AccessibilityData.targetPackageVisible}, " +
+                    "hasPositions=${AccessibilityData.detectedPositions != null})")
+            }
             accessibilityMissedBoards = 0
             return
         }
         if (!running.get()) return
         accessibilityMissedBoards++
+        Log.d(TAG, "noteAccessibilityBoard: missed=$accessibilityMissedBoards/$MISSED_FRAMES_BEFORE_CLEAR " +
+            "(found=$found, isRecent=${AccessibilityData.isRecent(ACCESSIBILITY_CONFIRMED_MS)}, " +
+            "targetVisible=${AccessibilityData.targetPackageVisible}, " +
+            "hasPositions=${AccessibilityData.detectedPositions != null})")
         if (accessibilityMissedBoards != MISSED_FRAMES_BEFORE_CLEAR) return
-        Log.d(TAG, "No board on screen for $accessibilityMissedBoards accessibility frames; clearing the overlay")
+        Log.w(TAG, "No board on screen for $accessibilityMissedBoards accessibility frames; clearing the overlay")
         stablePlacement = null
         postOverlayClear(dropMateLine = mateLine == null)
         if (boardVisible) {
@@ -1749,7 +1773,11 @@ class AnalysisCoordinator(
         // animation). Trust the accessibility data and keep processing; arrows won't have screen
         // bounds until the locator catches up, but the analysis and suggestion text still work.
         if (board == null && accessibilityMissedBoards >= MISSED_FRAMES_BEFORE_CLEAR &&
-            !AccessibilityData.isRecent(ACCESSIBILITY_CONFIRMED_MS)) return
+            !AccessibilityData.isRecent(ACCESSIBILITY_CONFIRMED_MS)) {
+            Log.d(TAG, "processAccessibilityPositions: blocked — no board, missed=$accessibilityMissedBoards, " +
+                "a11y not recent (age=${System.currentTimeMillis() - AccessibilityData.lastUpdateTime}ms)")
+            return
+        }
         ensureTemplatesLoaded()
 
         // When the accessibility service has move tracking active, it produces a full FEN with

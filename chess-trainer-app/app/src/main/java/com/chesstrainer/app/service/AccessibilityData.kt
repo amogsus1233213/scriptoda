@@ -1,10 +1,13 @@
 package com.chesstrainer.app.service
 
+import android.util.Log
+
 /**
  * Board state published by [BoardAccessibilityService] for [AnalysisCoordinator]. It is written
  * on the main thread and read from analysis threads.
  */
 object AccessibilityData {
+    private const val TAG = "A11yData"
     @Volatile var lastViewDump: String = ""
     @Volatile var detectedPositions: Map<String, Char>? = null
 
@@ -95,6 +98,8 @@ object AccessibilityData {
         if (positions != detectedPositions) {
             detectedPositions = positions
             positionChangeCount++
+            Log.d(TAG, "update: position changed (#$positionChangeCount), " +
+                "${positions?.size ?: 0} pieces, whiteAtBottom=$whiteAtBottom")
         }
         detectedWhiteAtBottom = whiteAtBottom
         lastUpdateTime = System.currentTimeMillis()
@@ -118,6 +123,8 @@ object AccessibilityData {
 
     /** The chess app is no longer in front, so the side the user plays can't be vouched for. */
     fun onTargetLeft() {
+        Log.i(TAG, "onTargetLeft: clearing all state (had ${detectedPositions?.size ?: 0} pieces, " +
+            "trackedFen=${trackedFen != null}, userPlaysWhite=$userPlaysWhite)")
         targetPackageVisible = false
         userPlaysWhite = null
         detectedWhiteAtBottom = null
@@ -134,6 +141,7 @@ object AccessibilityData {
 
     @Synchronized
     fun clear() {
+        Log.i(TAG, "clear: full reset of all accessibility data")
         detectedPositions = null
         detectedWhiteAtBottom = null
         whiteToMove = null
