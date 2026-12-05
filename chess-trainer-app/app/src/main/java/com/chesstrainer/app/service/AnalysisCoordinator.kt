@@ -2741,11 +2741,9 @@ class AnalysisCoordinator(
             EngineStats.currentMateIn = null
         }
         // Do not draw arrows for a position that already changed while the engine was busy.
-        val live = liveAccessibilityPlacement()
-        if (positionStale || (live != null && live != screenPlacement)) {
-            // An interrupted search is too shallow to keep for classifying the next move.
-            if (positionStale) currentAnalyses = null
-            if (positionStale) stablePlacement = null
+        if (positionStale) {
+            currentAnalyses = null
+            stablePlacement = null
             postOverlayClear(dropMateLine = mateLine == null)
             return
         }
@@ -2863,7 +2861,6 @@ class AnalysisCoordinator(
             lastKnownGoodFen = fen
             lastMove = null
             lastClassified = null
-            stablePlacement = null
             postOverlayClear()
             return
         }
@@ -2899,11 +2896,9 @@ class AnalysisCoordinator(
             EngineStats.currentMateIn = null
         }
         // Do not draw arrows for a position that already changed while the engine was busy.
-        val live = liveAccessibilityPlacement()
-        if (positionStale || (live != null && live != placement)) {
-            // An interrupted search is too shallow to keep for classifying the next move.
-            if (positionStale) currentAnalyses = null
-            if (positionStale) stablePlacement = null
+        if (positionStale) {
+            currentAnalyses = null
+            stablePlacement = null
             postOverlayClear()
             return
         }
