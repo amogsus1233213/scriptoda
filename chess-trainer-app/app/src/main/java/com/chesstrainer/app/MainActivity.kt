@@ -31,6 +31,7 @@ import androidx.core.content.ContextCompat
 import com.chesstrainer.app.service.AccessibilityData
 import com.chesstrainer.app.service.AccessibilityStatus
 import com.chesstrainer.app.service.EngineStats
+import com.chesstrainer.app.util.DebugLog
 import com.chesstrainer.app.service.ScreenCaptureService
 import com.chesstrainer.app.ui.OverlayService
 import com.google.android.material.button.MaterialButton
@@ -412,30 +413,39 @@ class MainActivity : AppCompatActivity() {
         container.addView(panel, matchWrap().apply { topMargin = dp(12f) })
 
         val copyDebugButton = com.google.android.material.button.MaterialButton(this).apply {
-            text = "Copy A11y Debug to Clipboard"
+            text = "Copy Debug Log"
             isAllCaps = false
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             cornerRadius = dp(8f)
             setOnClickListener {
                 val info = buildString {
-                    appendLine("=== Accessibility Debug ===")
+                    appendLine("=== Current State ===")
                     appendLine("Service connected: ${AccessibilityData.serviceConnected}")
                     appendLine("Service running: ${AccessibilityStatus.isServiceRunning()}")
                     appendLine("Target visible: ${AccessibilityData.targetPackageVisible}")
                     appendLine("Positions: ${AccessibilityData.detectedPositions?.size ?: "null"}")
                     appendLine("Stable positions: ${AccessibilityData.lastStablePositions?.size ?: "null"}")
                     appendLine("User plays white: ${AccessibilityData.userPlaysWhite}")
+                    appendLine("White at bottom: ${AccessibilityData.detectedWhiteAtBottom}")
+                    appendLine("Tracked FEN: ${AccessibilityData.trackedFen ?: "null"}")
+                    appendLine("White to move: ${AccessibilityData.whiteToMove}")
                     appendLine("Node count: ${AccessibilityData.lastNodeCount}")
                     appendLine("Reject reason: ${AccessibilityData.lastRejectReason ?: "none"}")
                     appendLine("Is recent: ${AccessibilityData.isRecent()}")
                     appendLine("Last update: ${System.currentTimeMillis() - AccessibilityData.lastUpdateTime}ms ago")
+                    appendLine("Position changes: ${AccessibilityData.positionChangeCount}")
+                    appendLine("Engine moves analyzed: ${EngineStats.movesAnalyzed}")
+                    appendLine("Engine last FEN: ${EngineStats.lastFen ?: "null"}")
+                    appendLine()
+                    appendLine("=== Debug Log (last 500 entries) ===")
+                    appendLine(DebugLog.dump().ifEmpty { "(no log entries)" })
                     appendLine()
                     appendLine("=== View Dump ===")
                     appendLine(AccessibilityData.lastViewDump.ifEmpty { "(empty)" })
                 }
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("A11y Debug", info))
-                Toast.makeText(this@MainActivity, "Copied to clipboard!", Toast.LENGTH_SHORT).show()
+                cm.setPrimaryClip(ClipData.newPlainText("Debug Log", info))
+                Toast.makeText(this@MainActivity, "Debug log copied!", Toast.LENGTH_SHORT).show()
             }
         }
         container.addView(copyDebugButton, matchWrap().apply { topMargin = dp(8f) })

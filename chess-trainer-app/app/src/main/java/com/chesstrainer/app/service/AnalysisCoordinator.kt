@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.util.AtomicFile
 import android.util.Log
 import com.chesstrainer.app.engine.AnalysisResult
+import com.chesstrainer.app.util.DebugLog
 import com.chesstrainer.app.engine.ClassifiedMove
 import com.chesstrainer.app.engine.MoveClassifier
 import com.chesstrainer.app.engine.MoveClass
@@ -1258,21 +1259,21 @@ class AnalysisCoordinator(
             // The first frame that arrives will set accessibilityFrameSeen and provide bounds.
             val live = liveAccessibilityPlacement()
             if (live == null) {
-                Log.v(TAG, "pollAccessibility: no live placement " +
+                DebugLog.d(TAG, "pollAccessibility: no live placement " +
                     "(serviceConnected=${AccessibilityData.serviceConnected}, " +
                     "isRecent=${AccessibilityData.isRecent()}, " +
                     "positions=${AccessibilityData.detectedPositions != null})")
                 return
             }
             if (!accessibilityFrameSeen) {
-                Log.d(TAG, "pollAccessibility: first accessibility data before screen frame — enabling a11y path")
+                DebugLog.d(TAG, "pollAccessibility: first accessibility data before screen frame — enabling a11y path")
                 // Mark that we have accessibility data; the next frame will enable the full path.
                 accessibilityFrameSeen = true
             }
             if (live == polledPlacement) return
-            Log.d(TAG, "pollAccessibility: new placement detected (was ${polledPlacement?.take(20)}, now ${live.take(20)})")
+            DebugLog.d(TAG, "pollAccessibility: new placement detected (was ${polledPlacement?.take(20)}, now ${live.take(20)})")
             if (!processing.compareAndSet(false, true)) {
-                Log.d(TAG, "pollAccessibility: worker busy, interrupting stale search")
+                DebugLog.d(TAG, "pollAccessibility: worker busy, interrupting stale search")
                 interruptStaleSearch()
                 return
             }
@@ -1386,14 +1387,14 @@ class AnalysisCoordinator(
         }
         if (!targetWasVisible) return
         targetGonePolls++
-        Log.d(TAG, "checkTargetLeft: target not on screen, gonePolls=$targetGonePolls/$TARGET_GONE_POLLS " +
+        DebugLog.d(TAG, "checkTargetLeft: target not on screen, gonePolls=$targetGonePolls/$TARGET_GONE_POLLS " +
             "(targetVisible=${AccessibilityData.targetPackageVisible}, " +
             "isRecent=${AccessibilityData.isRecent(ACCESSIBILITY_CONFIRMED_MS)})")
         if (targetGonePolls < TARGET_GONE_POLLS) return
         targetWasVisible = false
         targetGonePolls = 0
         if (!running.get()) return
-        Log.w(TAG, "checkTargetLeft: target confirmed gone after $TARGET_GONE_POLLS polls; clearing overlay")
+        DebugLog.w(TAG, "checkTargetLeft: target confirmed gone after $TARGET_GONE_POLLS polls; clearing overlay")
         if (searchingPlacement != null) {
             positionStale = true
             engine?.interruptSearch()
@@ -1722,7 +1723,7 @@ class AnalysisCoordinator(
         if (found || AccessibilityData.isRecent(ACCESSIBILITY_CONFIRMED_MS) ||
             (AccessibilityData.targetPackageVisible && AccessibilityData.detectedPositions != null)) {
             if (accessibilityMissedBoards > 0) {
-                Log.d(TAG, "noteAccessibilityBoard: resetting missed counter from $accessibilityMissedBoards to 0 " +
+                DebugLog.d(TAG, "noteAccessibilityBoard: resetting missed counter from $accessibilityMissedBoards to 0 " +
                     "(found=$found, isRecent=${AccessibilityData.isRecent(ACCESSIBILITY_CONFIRMED_MS)}, " +
                     "targetVisible=${AccessibilityData.targetPackageVisible}, " +
                     "hasPositions=${AccessibilityData.detectedPositions != null})")
@@ -1732,12 +1733,12 @@ class AnalysisCoordinator(
         }
         if (!running.get()) return
         accessibilityMissedBoards++
-        Log.d(TAG, "noteAccessibilityBoard: missed=$accessibilityMissedBoards/$MISSED_FRAMES_BEFORE_CLEAR " +
+        DebugLog.d(TAG, "noteAccessibilityBoard: missed=$accessibilityMissedBoards/$MISSED_FRAMES_BEFORE_CLEAR " +
             "(found=$found, isRecent=${AccessibilityData.isRecent(ACCESSIBILITY_CONFIRMED_MS)}, " +
             "targetVisible=${AccessibilityData.targetPackageVisible}, " +
             "hasPositions=${AccessibilityData.detectedPositions != null})")
         if (accessibilityMissedBoards != MISSED_FRAMES_BEFORE_CLEAR) return
-        Log.w(TAG, "No board on screen for $accessibilityMissedBoards accessibility frames; clearing the overlay")
+        DebugLog.w(TAG, "No board on screen for $accessibilityMissedBoards accessibility frames; clearing the overlay")
         stablePlacement = null
         postOverlayClear(dropMateLine = mateLine == null)
         if (boardVisible) {
@@ -1774,7 +1775,7 @@ class AnalysisCoordinator(
         // bounds until the locator catches up, but the analysis and suggestion text still work.
         if (board == null && accessibilityMissedBoards >= MISSED_FRAMES_BEFORE_CLEAR &&
             !AccessibilityData.isRecent(ACCESSIBILITY_CONFIRMED_MS)) {
-            Log.d(TAG, "processAccessibilityPositions: blocked — no board, missed=$accessibilityMissedBoards, " +
+            DebugLog.d(TAG, "processAccessibilityPositions: blocked — no board, missed=$accessibilityMissedBoards, " +
                 "a11y not recent (age=${System.currentTimeMillis() - AccessibilityData.lastUpdateTime}ms)")
             return
         }
