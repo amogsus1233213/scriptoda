@@ -362,7 +362,6 @@ class BoardAccessibilityService : AccessibilityService() {
     private fun publish(result: BoardPositionParser.ParseResult) {
         AccessibilityData.lastNodeCount = result.nodeCount
         AccessibilityData.lastRejectReason = result.rejectReason
-        trackOrientation(result.whiteAtBottom)
 
         val positions = result.positions
         if (positions == null) {
@@ -371,19 +370,25 @@ class BoardAccessibilityService : AccessibilityService() {
             // The view tree did not produce a position this time, but the target app is still
             // in front and we have valid positions from a recent successful read. Keep them
             // fresh so the coordinator does not treat them as stale and clear the overlay.
+            // Do NOT call trackOrientation(null) here: chess.com's tree intermittently drops to
+            // a minimal set of nodes (no board squares), and wiping the confirmed orientation
+            // on every such glitch makes the arrows twitch.
             if (lastPositions != null && AccessibilityData.detectedPositions != null) {
-                DebugLog.d(TAG, "publish: no positions this read but prior data exists; refreshing timestamp")
+                DebugLog.d(TAG, "publish: no positions this read but prior data exists; refreshing timestamp (keeping orientation)")
                 AccessibilityData.confirm(AccessibilityData.detectedWhiteAtBottom)
             } else {
+                trackOrientation(result.whiteAtBottom)
                 DebugLog.d(TAG, "publish: no positions and no prior data to keep fresh " +
                     "(lastPositions=${lastPositions != null}, detectedPositions=${AccessibilityData.detectedPositions != null})")
             }
         } else if (positions == lastPositions) {
             // Same position: nothing to re-process, only keep it fresh for the coordinator.
+            trackOrientation(result.whiteAtBottom)
             identicalReads++
             DebugLog.d(TAG, "publish: same position, identicalReads=$identicalReads")
             AccessibilityData.confirm(result.whiteAtBottom)
         } else {
+            trackOrientation(result.whiteAtBottom)
             identicalReads = 1
             lastPositions = positions
             AccessibilityData.update(positions, result.whiteAtBottom)
