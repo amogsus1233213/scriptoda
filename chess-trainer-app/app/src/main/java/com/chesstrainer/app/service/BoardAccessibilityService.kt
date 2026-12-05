@@ -345,6 +345,12 @@ class BoardAccessibilityService : AccessibilityService() {
         if (positions == null) {
             Log.d(TAG, result.rejectReason?.let { "Board read rejected: $it" }
                 ?: "No board data in ${result.nodeCount} nodes")
+            // The view tree did not produce a position this time, but the target app is still
+            // in front and we have valid positions from a recent successful read. Keep them
+            // fresh so the coordinator does not treat them as stale and clear the overlay.
+            if (lastPositions != null && AccessibilityData.detectedPositions != null) {
+                AccessibilityData.confirm(AccessibilityData.detectedWhiteAtBottom)
+            }
         } else if (positions == lastPositions) {
             // Same position: nothing to re-process, only keep it fresh for the coordinator.
             identicalReads++

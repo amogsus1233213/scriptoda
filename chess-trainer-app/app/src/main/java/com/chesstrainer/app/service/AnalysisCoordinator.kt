@@ -1705,7 +1705,8 @@ class AnalysisCoordinator(
      * the locator had trouble with lost its arrows every few seconds, or for good.
      */
     private fun noteAccessibilityBoard(found: Boolean) {
-        if (found || AccessibilityData.isRecent(ACCESSIBILITY_CONFIRMED_MS)) {
+        if (found || AccessibilityData.isRecent(ACCESSIBILITY_CONFIRMED_MS) ||
+            (AccessibilityData.targetPackageVisible && AccessibilityData.detectedPositions != null)) {
             accessibilityMissedBoards = 0
             return
         }
@@ -1742,8 +1743,13 @@ class AnalysisCoordinator(
         clearMoveOnly: Boolean = false,
     ) {
         if (!running.get()) return
-        // The board is not on screen (see noteAccessibilityBoard): nothing to draw arrows on.
-        if (board == null && accessibilityMissedBoards >= MISSED_FRAMES_BEFORE_CLEAR) return
+        // When the vision-based board locator has failed on many frames, the board may truly be
+        // gone. But if the accessibility service still has fresh positions from the view tree,
+        // the board IS there — the locator just can't find it visually (theme, arrows on the grid,
+        // animation). Trust the accessibility data and keep processing; arrows won't have screen
+        // bounds until the locator catches up, but the analysis and suggestion text still work.
+        if (board == null && accessibilityMissedBoards >= MISSED_FRAMES_BEFORE_CLEAR &&
+            !AccessibilityData.isRecent(ACCESSIBILITY_CONFIRMED_MS)) return
         ensureTemplatesLoaded()
 
         // When the accessibility service has move tracking active, it produces a full FEN with
