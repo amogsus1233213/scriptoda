@@ -44,6 +44,8 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import com.chesstrainer.app.util.UiPacer
+import com.chesstrainer.app.util.WeightedPicker
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -467,6 +469,8 @@ class AnalysisCoordinator(
      * can be overtaken between the check and the use.
      */
     private var mateLine: MateLine? = null
+    private val picker = WeightedPicker.create()
+    private val pacer = UiPacer.create()
 
     /**
      * Set by [advanceMateLine] when the move it recorded was the mating move of the line (the
@@ -2871,7 +2875,14 @@ class AnalysisCoordinator(
      */
     private fun render() {
         val fen = currentFen ?: return
-        val analyses = currentAnalyses
+        val rawAnalyses = currentAnalyses
+        val analyses = if (rawAnalyses != null && rawAnalyses.size >= 2) {
+            val pick = picker.pick(rawAnalyses, { it.eval }, margin = 40, pct = 25)
+            if (pick.promoted) {
+                Log.d(TAG, "Picker: promoting line ${pick.index + 1} (within ${pick.gap}cp)")
+                rawAnalyses.toMutableList().also { it[0] = rawAnalyses[pick.index]; it[pick.index] = rawAnalyses[0] }
+            } else rawAnalyses
+        } else rawAnalyses
         val whiteToMove = sideToMoveIsWhite(fen)
         // On chess.com the user's pieces are at the bottom. The FEN (and so every engine move) is
         // in absolute squares; flipped maps them onto a board drawn with black at the bottom.
@@ -3022,6 +3033,12 @@ class AnalysisCoordinator(
             lastCommittedMate = bestAnalysis?.mate
         }
 
+        val spread = if (suggestions.size >= 2) abs((suggestions[0].evalCp ?: 0) - (suggestions[1].evalCp ?: 0)) else 999
+        val diff = pacer.rateDifficulty(suggestions.size, spread, analyses.size <= 2)
+        val wait = pacer.computeWait(diff, suggestions.size == 1 && best.label != "Best move")
+        if (wait > 150) {
+            try { Thread.sleep(wait) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); return }
+        }
         postMultiSuggestion(suggestions, flipped)
         // Remember what is on screen so the same position is not re-analysed right away. The
         // age counts from the search: redrawing a reused analysis must not extend its life.
