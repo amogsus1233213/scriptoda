@@ -1252,8 +1252,15 @@ class AnalysisCoordinator(
             if (!running.get()) return
             checkTargetLeft()
             noteAccessibilityContinuity()
-            if (!accessibilityFrameSeen) return
+            // Allow the poll to process accessibility data even before the first screen frame.
+            // The frame path provides arrow bounds, but showing analysis without arrows is better
+            // than showing nothing while the user waits for the screen capture to start.
+            // The first frame that arrives will set accessibilityFrameSeen and provide bounds.
             val live = liveAccessibilityPlacement() ?: return
+            if (!accessibilityFrameSeen) {
+                // Mark that we have accessibility data; the next frame will enable the full path.
+                accessibilityFrameSeen = true
+            }
             if (live == polledPlacement) return
             if (!processing.compareAndSet(false, true)) {
                 interruptStaleSearch()

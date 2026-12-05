@@ -130,6 +130,16 @@ class BoardAccessibilityService : AccessibilityService() {
             Log.w(TAG, "Could not enable window retrieval", e)
         }
         Log.i(TAG, "Accessibility service connected")
+        // Trigger an initial read: if the target app is already on screen (the user enabled the
+        // service while a game was open, or the service restarted), the board is read right away
+        // instead of waiting for the next accessibility event from the app.
+        handler.postDelayed({
+            if (isTargetOnScreen()) {
+                AccessibilityData.targetPackageVisible = true
+                Log.i(TAG, "Target app already on screen at service start")
+            }
+            readBoard()
+        }, 500L)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -371,7 +381,11 @@ class BoardAccessibilityService : AccessibilityService() {
             if (whiteAtBottom != null && whiteAtBottom == lastOrientation) identicalOrientations + 1 else 1
         lastOrientation = whiteAtBottom
 
-        val confirmed = whiteAtBottom?.takeIf { identicalOrientations >= STABLE_READS }
+        // Fast-path: when orientation is completely unknown, accept the first reading
+        // (it needs only one confirmation instead of two).  This gets the arrows showing
+        // sooner when joining a game in progress.
+        val needed = if (AccessibilityData.userPlaysWhite == null) 1 else STABLE_READS
+        val confirmed = whiteAtBottom?.takeIf { identicalOrientations >= needed }
         if (AccessibilityData.userPlaysWhite != confirmed) {
             AccessibilityData.userPlaysWhite = confirmed
             Log.i(TAG, "User plays " + when (confirmed) {
@@ -428,39 +442,44 @@ class BoardAccessibilityService : AccessibilityService() {
         }
 
         // If game hasn't started tracking yet and we don't see move 1,
-        // we can't reconstruct. Wait for a new game.
-        if (game.appliedSan.isEmpty() && !(firstExtracted.moveNumber == 1 && firstExtracted.isWhite)) {
-            AccessibilityData.lastRejectReason = "Move tracking: waiting for new game (saw move ${firstExtracted.moveNumber})"
-            publish(parseResult)
-            return
+        // we can't reconstruct from moves alone.  Skip the move-tracking
+        // loop so the board parser's piece-based output flows through
+        // naturally via the else branch at the bottom.
+        val canTrackMoves = !(game.appliedSan.isEmpty() &&
+            !(firstExtracted.moveNumber == 1 && firstExtracted.isWhite))
+        if (!canTrackMoves) {
+            Log.d(TAG, "Move tracking: visible moves start at ${firstExtracted.moveNumber}, " +
+                "skipping move replay (board parser will handle the position)")
         }
 
         // Apply any new moves we haven't seen yet
         var applied = false
-        for (move in extracted) {
-            val expectedMoveNum = (game.appliedSan.size / 2) + 1
-            val expectedWhite = game.appliedSan.size % 2 == 0
-            // Skip moves we've already applied
-            if (move.moveNumber < expectedMoveNum) continue
-            if (move.moveNumber == expectedMoveNum && move.isWhite == expectedWhite) {
-                // This is the next move to apply
-                if (game.applySan(move.san)) {
-                    applied = true
-                    Log.i(TAG, "Move tracked: ${move.moveNumber}${if (move.isWhite) "." else "..."} ${move.san}")
-                } else {
-                    Log.w(TAG, "Failed to apply move: ${move.san}, attempting full replay")
+        if (canTrackMoves) {
+            for (move in extracted) {
+                val expectedMoveNum = (game.appliedSan.size / 2) + 1
+                val expectedWhite = game.appliedSan.size % 2 == 0
+                // Skip moves we've already applied
+                if (move.moveNumber < expectedMoveNum) continue
+                if (move.moveNumber == expectedMoveNum && move.isWhite == expectedWhite) {
+                    // This is the next move to apply
+                    if (game.applySan(move.san)) {
+                        applied = true
+                        Log.i(TAG, "Move tracked: ${move.moveNumber}${if (move.isWhite) "." else "..."} ${move.san}")
+                    } else {
+                        Log.w(TAG, "Failed to apply move: ${move.san}, attempting full replay")
+                        applied = attemptFullReplay(extracted, parseResult) || applied
+                        break
+                    }
+                } else if (move.moveNumber == expectedMoveNum && !move.isWhite && expectedWhite) {
+                    // We expected white but got black — might have missed white's move
+                    // This can happen if we started tracking mid-turn
+                    continue
+                } else if (move.moveNumber > expectedMoveNum) {
+                    // We missed a move. Try a full replay from scratch.
+                    Log.w(TAG, "Missed move(s): expected $expectedMoveNum, saw ${move.moveNumber}. Attempting full replay")
                     applied = attemptFullReplay(extracted, parseResult) || applied
                     break
                 }
-            } else if (move.moveNumber == expectedMoveNum && !move.isWhite && expectedWhite) {
-                // We expected white but got black — might have missed white's move
-                // This can happen if we started tracking mid-turn
-                continue
-            } else if (move.moveNumber > expectedMoveNum) {
-                // We missed a move. Try a full replay from scratch.
-                Log.w(TAG, "Missed move(s): expected $expectedMoveNum, saw ${move.moveNumber}. Attempting full replay")
-                applied = attemptFullReplay(extracted, parseResult) || applied
-                break
             }
         }
 

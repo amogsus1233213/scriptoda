@@ -21,28 +21,33 @@ object MoveListReader {
     private val CASTLING = Regex("^[oO0]-[oO0](-[oO0])?[+#!?]*$")
 
     fun extract(nodes: List<ViewTreeReader.NodeData>): List<ExtractedMove> {
-        // Collect all TextViews with their x-position for ordering
-        val textNodes = mutableListOf<Pair<Int, String>>() // (x-position, text)
+        // Collect all TextViews with their position for ordering
+        val textNodes = mutableListOf<Triple<Int, Int, String>>() // (x, y, text)
         for (n in nodes) {
             val text = n.text?.trim() ?: continue
             if (text.isEmpty()) continue
             if (n.className != "android.widget.TextView") continue
             if (isMoveNumber(text) || isChessMove(text)) {
-                textNodes.add(n.boundsLeft to text)
+                textNodes.add(Triple(n.boundsLeft, n.boundsTop, text))
             }
         }
 
         if (textNodes.isEmpty()) return emptyList()
 
-        // Sort by x-position (left to right reading order)
-        textNodes.sortBy { it.first }
+        // Sort in reading order: group into rows by y-position, then left to right within each row.
+        // This handles both horizontal move bars and vertical move lists.
+        val rowHeight = textNodes.map { it.second }.let { tops ->
+            if (tops.size < 2) 1
+            else tops.sorted().zipWithNext { a, b -> b - a }.filter { it > 0 }.minOrNull() ?: 1
+        }.coerceAtLeast(1)
+        textNodes.sortWith(compareBy<Triple<Int, Int, String>> { it.second / rowHeight }.thenBy { it.first })
 
         // Parse: move numbers set the current number, moves alternate white/black
         val moves = mutableListOf<ExtractedMove>()
         var currentNumber = 0
         var expectBlack = false
 
-        for ((_, text) in textNodes) {
+        for ((_, _, text) in textNodes) {
             val numMatch = MOVE_NUMBER.matchEntire(text)
             if (numMatch != null) {
                 currentNumber = numMatch.groupValues[1].toInt()
