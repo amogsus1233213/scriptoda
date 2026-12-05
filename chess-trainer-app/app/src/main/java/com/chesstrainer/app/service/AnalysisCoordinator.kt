@@ -171,6 +171,9 @@ class AnalysisCoordinator(
         /** How often in a row a position is read again after its worker task threw. */
         private const val MAX_WORKER_FAILURE_RETRIES = 3
 
+        /** After giving up on retries, wait this long before retrying the same placement. */
+        private const val RETRY_COOLDOWN_MS = 10_000L
+
         /**
          * The engine binary, shipped as `jniLibs/arm64-v8a/libstockfish.so`. Android 10+ refuses
          * to execute files from app-writable storage (targetSdk >= 29), so the binary must be run
@@ -563,6 +566,7 @@ class AnalysisCoordinator(
     /** Placement whose search last gave no analysis, and how often it was retried. Worker only. */
     private var failedPlacement: String? = null
     private var failedRetries = 0
+    private var failedGaveUpAtMs = 0L
 
     /** Worker tasks that threw in a row; see [recoverFromWorkerFailure]. Worker only. */
     private var workerFailures = 0
@@ -1441,6 +1445,7 @@ class AnalysisCoordinator(
         }
         if (failedRetries >= MAX_ANALYSIS_RETRIES) {
             Log.w(TAG, "No analysis after $failedRetries retries, giving up on: $placement")
+            failedGaveUpAtMs = System.currentTimeMillis()
             return
         }
         failedRetries++
@@ -1537,6 +1542,9 @@ class AnalysisCoordinator(
                 recoverFromWorkerFailure()
             } catch (e: OutOfMemoryError) {
                 Log.e(TAG, "Worker task OOM", e)
+                recoverFromWorkerFailure()
+            } catch (e: Error) {
+                Log.e(TAG, "Worker task error: ${e.javaClass.simpleName}", e)
                 recoverFromWorkerFailure()
             }
         }
@@ -1824,7 +1832,16 @@ class AnalysisCoordinator(
         // redraw the arrows with the corrected orientation.
         resolveAccessibilityOrientation(placement, positions, reportedOrientation, board)
 
-        if (placement == stablePlacement) return
+        if (placement == stablePlacement) {
+            if (failedGaveUpAtMs > 0 && System.currentTimeMillis() - failedGaveUpAtMs > RETRY_COOLDOWN_MS) {
+                DebugLog.d(TAG, "Retry cooldown expired, re-searching failed placement")
+                failedGaveUpAtMs = 0L
+                failedPlacement = null
+                failedRetries = 0
+            } else {
+                return
+            }
+        }
         candidatePlacement = placement
         candidateCount = STABLE_FRAMES
         candidateHistory.clear()
@@ -2299,6 +2316,7 @@ class AnalysisCoordinator(
         // Retries belong to the placement that was just forgotten.
         failedPlacement = null
         failedRetries = 0
+        failedGaveUpAtMs = 0L
         guardedPlacement = null
         guardedCount = 0
     }
@@ -2727,7 +2745,7 @@ class AnalysisCoordinator(
         if (positionStale || (live != null && live != screenPlacement)) {
             // An interrupted search is too shallow to keep for classifying the next move.
             if (positionStale) currentAnalyses = null
-            stablePlacement = null
+            if (positionStale) stablePlacement = null
             postOverlayClear(dropMateLine = mateLine == null)
             return
         }
@@ -2845,6 +2863,7 @@ class AnalysisCoordinator(
             lastKnownGoodFen = fen
             lastMove = null
             lastClassified = null
+            stablePlacement = null
             postOverlayClear()
             return
         }
@@ -2857,7 +2876,10 @@ class AnalysisCoordinator(
             postOverlayThinking(searchMs)
             analyzeInterruptibly(fen, placement, searchMs)
         }
-        if (!running.get()) return
+        if (!running.get()) {
+            postOverlayClear()
+            return
+        }
         previousFen = null
         previousAnalysis = null
         currentAnalyses = analyses
@@ -2881,7 +2903,7 @@ class AnalysisCoordinator(
         if (positionStale || (live != null && live != placement)) {
             // An interrupted search is too shallow to keep for classifying the next move.
             if (positionStale) currentAnalyses = null
-            stablePlacement = null
+            if (positionStale) stablePlacement = null
             postOverlayClear()
             return
         }
