@@ -83,6 +83,9 @@ class BoardAccessibilityService : AccessibilityService() {
     /** [SystemClock.uptimeMillis] of the last read. */
     private var lastReadTime = 0L
 
+    /** [SystemClock.uptimeMillis] of the last read that produced positions (non-null). */
+    private var lastBoardReadAt = 0L
+
     /** Last parsed tree and its result. An identical tree is not parsed again. */
     private var lastNodes: List<ViewTreeReader.NodeData>? = null
     private var lastResult: BoardPositionParser.ParseResult? = null
@@ -111,7 +114,8 @@ class BoardAccessibilityService : AccessibilityService() {
             // chess app is gone: launchers and system UI send such events while it stays in
             // front (gesture bar, taskbar, edge panels), and a board nobody touches is quiet.
             // Only reset when its window really is off the screen.
-            if (AccessibilityData.targetPackageVisible && isTargetOnScreen()) {
+            if (isTargetOnScreen()) {
+                AccessibilityData.targetPackageVisible = true
                 DebugLog.d(TAG, "Chess app still on screen; not resetting")
                 readBoard()
             } else {
@@ -231,6 +235,18 @@ class BoardAccessibilityService : AccessibilityService() {
             DebugLog.d(TAG, "readBoardNow: readTree returned null (target not on screen or empty tree)")
             return
         }
+        // A successful tree read is proof the chess app is on screen. Setting this here
+        // means the heartbeat itself keeps the flag alive, so a false target-left trigger
+        // from a Samsung system package is immediately corrected.
+        if (!AccessibilityData.targetPackageVisible) {
+            AccessibilityData.targetPackageVisible = true
+            DebugLog.d(TAG, "readBoardNow: set targetPackageVisible=true from successful tree read")
+        }
+        if (targetLeftPending) {
+            targetLeftPending = false
+            handler.removeCallbacks(targetLeftRunnable)
+            DebugLog.d(TAG, "readBoardNow: cancelled pending target-left (board found)")
+        }
         DebugLog.d(TAG, "readBoardNow: got ${nodes.size} nodes from view tree")
         // The user's clock, for time pressure detection in AnalysisCoordinator. Null when the
         // tree shows no clock (untimed game, or not on a game screen).
@@ -289,11 +305,12 @@ class BoardAccessibilityService : AccessibilityService() {
         var best: AccessibilityNodeInfo? = null
         var bestArea = -1L
         var windowCount = 0
-        try {
-            val bounds = Rect()
-            for (window in windows.orEmpty()) {
-                windowCount++
-                if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+        val bounds = Rect()
+        for (window in windows.orEmpty()) {
+            windowCount++
+            // Skip our own overlay — it is never the chess app.
+            if (window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue
+            try {
                 val root = window.root ?: continue
                 var kept = false
                 try {
@@ -309,12 +326,8 @@ class BoardAccessibilityService : AccessibilityService() {
                 } finally {
                     if (!kept) root.recycle()
                 }
-            }
-        } catch (e: RuntimeException) {
-            DebugLog.w(TAG, "Could not read the window list", e)
-            best?.let {
-                try { it.recycle() } catch (_: RuntimeException) {}
-                best = null
+            } catch (e: RuntimeException) {
+                DebugLog.w(TAG, "Could not read window #$windowCount", e)
             }
         }
         if (best == null) {
@@ -379,8 +392,9 @@ class BoardAccessibilityService : AccessibilityService() {
             // Do NOT call trackOrientation(null) here: chess.com's tree intermittently drops to
             // a minimal set of nodes (no board squares), and wiping the confirmed orientation
             // on every such glitch makes the arrows twitch.
-            if (lastPositions != null && AccessibilityData.detectedPositions != null) {
-                DebugLog.d(TAG, "publish: no positions this read but prior data exists; refreshing timestamp (keeping orientation)")
+            val sinceLastBoard = SystemClock.uptimeMillis() - lastBoardReadAt
+            if (lastPositions != null && AccessibilityData.detectedPositions != null && sinceLastBoard < 3000) {
+                DebugLog.d(TAG, "publish: no positions this read but prior data exists (${sinceLastBoard}ms ago); refreshing timestamp (keeping orientation)")
                 AccessibilityData.confirm(AccessibilityData.detectedWhiteAtBottom)
             } else {
                 trackOrientation(result.whiteAtBottom)
@@ -391,11 +405,13 @@ class BoardAccessibilityService : AccessibilityService() {
             // Same position: nothing to re-process, only keep it fresh for the coordinator.
             trackOrientation(result.whiteAtBottom)
             identicalReads++
+            lastBoardReadAt = SystemClock.uptimeMillis()
             DebugLog.d(TAG, "publish: same position, identicalReads=$identicalReads")
             AccessibilityData.confirm(result.whiteAtBottom)
         } else {
             trackOrientation(result.whiteAtBottom)
             identicalReads = 1
+            lastBoardReadAt = SystemClock.uptimeMillis()
             lastPositions = positions
             AccessibilityData.update(positions, result.whiteAtBottom)
             DebugLog.i(
@@ -607,9 +623,9 @@ class BoardAccessibilityService : AccessibilityService() {
         DebugLog.d(TAG, "doTargetLeft: prior state — moveTrackingActive=$moveTrackingActive, " +
             "lastPositions=${lastPositions != null}, orientation=${lastOrientation}, " +
             "gameMoves=${game.appliedSan.size}, targetVisible=${AccessibilityData.targetPackageVisible}")
-        cancelScheduledRead()
         lastOrientation = null
         identicalOrientations = 0
+        lastBoardReadAt = 0L
         lastPositions = null
         lastNodes = null
         lastResult = null
@@ -620,6 +636,10 @@ class BoardAccessibilityService : AccessibilityService() {
         if (AccessibilityData.userPlaysWhite != null) DebugLog.i(TAG, "Chess app left, user's colour unknown")
         AccessibilityData.onTargetLeft()
         DebugLog.i(TAG, "doTargetLeft: complete, all state cleared")
+        // Re-arm with an idle poll so the heartbeat chain stays alive. Without this,
+        // returning to the chess app when the board is idle (no accessibility events)
+        // would leave the service silent forever.
+        scheduleRead(HEARTBEAT_MS * 3)
     }
 
     /**

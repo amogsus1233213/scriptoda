@@ -898,7 +898,7 @@ class AnalysisCoordinator(
         if (tracked != null && tracked.substringBefore(' ') == placement) {
             return sideToMoveIsWhite(tracked)
         }
-        if (prevFen != null) {
+        if (prevFen != null && lastMove != null) {
             val distance = squaresDiffering(prevFen.substringBefore(' '), placement)
             if (distance != null && distance <= MAX_SQUARE_JUMP) {
                 val white = sideToMoveIsWhite(prevFen)
@@ -1447,7 +1447,7 @@ class AnalysisCoordinator(
         }
         if (failedRetries >= MAX_ANALYSIS_RETRIES) {
             Log.w(TAG, "No analysis after $failedRetries retries, giving up on: $placement")
-            failedGaveUpAtMs = System.currentTimeMillis()
+            failedGaveUpAtMs = SystemClock.elapsedRealtime()
             return
         }
         failedRetries++
@@ -1835,11 +1835,25 @@ class AnalysisCoordinator(
         resolveAccessibilityOrientation(placement, positions, reportedOrientation, board)
 
         if (placement == stablePlacement) {
-            if (failedGaveUpAtMs > 0 && System.currentTimeMillis() - failedGaveUpAtMs > RETRY_COOLDOWN_MS) {
-                DebugLog.d(TAG, "Retry cooldown expired, re-searching failed placement")
-                failedGaveUpAtMs = 0L
-                failedPlacement = null
-                failedRetries = 0
+            val cooldownRetry = failedGaveUpAtMs > 0 && failedPlacement == placement &&
+                SystemClock.elapsedRealtime() - failedGaveUpAtMs > RETRY_COOLDOWN_MS
+            // Stranded as "opponent's turn" but an authoritative source now says user's turn.
+            val cur = currentFen
+            val userWhite = whiteAtBottom ?: lastKnownOrientation
+            val authWhiteToMove = freshWhiteToMove()
+                ?: AccessibilityData.trackedFen
+                    ?.takeIf { it.substringBefore(' ') == placement }
+                    ?.let { sideToMoveIsWhite(it) }
+            val turnCorrected = cur != null && cur.substringBefore(' ') == placement &&
+                currentAnalyses == null && userWhite != null && authWhiteToMove != null &&
+                authWhiteToMove == userWhite && sideToMoveIsWhite(cur) != userWhite
+            if (cooldownRetry || turnCorrected) {
+                DebugLog.d(TAG, "Re-evaluating stable placement (cooldown=$cooldownRetry, turnCorrected=$turnCorrected)")
+                failedGaveUpAtMs = 0L; failedPlacement = null; failedRetries = 0
+                if (turnCorrected) {
+                    stablePlacement = null
+                    currentFen = null
+                }
             } else {
                 return
             }
