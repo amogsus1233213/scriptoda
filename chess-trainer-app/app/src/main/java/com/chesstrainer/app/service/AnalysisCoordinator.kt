@@ -1819,7 +1819,7 @@ class AnalysisCoordinator(
         }
         if (accessibilityGap.getAndSet(false)) handleAccessibilityGap(placement)
         // Between frames ([pollAccessibility]) only an ordinary move is taken.
-        if (clearMoveOnly && !isClearMoveFromCurrent(placement, reportedOrientation)) return
+        if (clearMoveOnly && currentFen != null && !isClearMoveFromCurrent(placement, reportedOrientation)) return
 
         missedFrames = 0
         if (!boardVisible) {
@@ -2422,7 +2422,7 @@ class AnalysisCoordinator(
         // queued premove, not a real move. premovePreviewBase may have missed it (the board picture
         // differs from the model, or there is no mateLine). Do not process it as a move — it would
         // flip the tracked side to move, corrupt the FEN and drop the mate line.
-        if (move != null && prevFen != null) {
+        if (move != null && prevFen != null && mateLine != null) {
             val opponentToMove = sideToMoveIsWhite(prevFen) != userIsWhite
             if (opponentToMove && move.white == userIsWhite) {
                 Log.d(TAG, "Premove fallback: user piece moved on opponent's turn (${move.uci}), " +
@@ -2525,8 +2525,7 @@ class AnalysisCoordinator(
 
         if (move == null) {
             if (placement != START_PLACEMENT && !orientationKnown) {
-                postOverlayClear()
-                return
+                DebugLog.d(TAG, "resyncTo: orientation unknown, proceeding with default (white-at-bottom)")
             }
             // Guard against vision misreads caused by our own arrow overlay.
             // When the board differs from the last known-good position by only

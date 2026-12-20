@@ -131,6 +131,8 @@ object AccessibilityData {
         whiteToMove = null
         trackedFen = null
         userTimeSeconds = null
+        detectedPositions = null
+        lastStablePositions = null
         lastUpdateTime = 0L
     }
 

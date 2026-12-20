@@ -51,12 +51,17 @@ class BoardAccessibilityService : AccessibilityService() {
             "com.android.systemui",
             "com.android.settings",
             "android",
+            "com.sec.android.app.launcher",
+            "com.samsung.android.honeyboard",
+            "com.samsung.android.app.cocktailbarservice",
         )
         /** Package prefixes that are transient system UI (keyboards, etc.). */
         private val TRANSIENT_SYSTEM_PREFIXES = listOf(
             "com.google.android.inputmethod",
             "com.samsung.android.inputmethod",
             "com.swiftkey",
+            "com.samsung.android.",
+            "com.sec.android.",
         )
         private const val TARGET_LEFT_DELAY_MS = 2000L
 
@@ -210,11 +215,12 @@ class BoardAccessibilityService : AccessibilityService() {
             DebugLog.e(TAG, "Board read failed", e)
             AccessibilityData.lastRejectReason = "Board read failed: ${e.javaClass.simpleName}: ${e.message}"
         } finally {
-            // Heartbeat; a sooner read scheduled by the read above is kept (see scheduleRead).
+            // Heartbeat: always schedule the next read so the chain never dies.
+            // When the target is not visible use a longer interval to save CPU.
             if (AccessibilityData.targetPackageVisible) {
                 scheduleRead(HEARTBEAT_MS)
             } else {
-                DebugLog.d(TAG, "readBoard: target not visible, skipping heartbeat scheduling")
+                scheduleRead(HEARTBEAT_MS * 3)
             }
         }
     }
