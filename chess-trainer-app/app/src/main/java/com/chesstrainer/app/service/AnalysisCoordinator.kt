@@ -1317,6 +1317,7 @@ class AnalysisCoordinator(
         val reset = live && count < lastSeenChangeCount
         if ((live && wasLive == false) || reset) {
             accessibilityGap.set(true)
+            polledPlacement = null
             Log.i(TAG, "Accessibility data back after a gap" + if (reset) " (service data was reset)" else "")
         }
         accessibilityWasLive = live
@@ -1397,6 +1398,7 @@ class AnalysisCoordinator(
         if (targetGonePolls < TARGET_GONE_POLLS) return
         targetWasVisible = false
         targetGonePolls = 0
+        polledPlacement = null
         if (!running.get()) return
         DebugLog.w(TAG, "checkTargetLeft: target confirmed gone after $TARGET_GONE_POLLS polls; clearing overlay")
         if (searchingPlacement != null) {

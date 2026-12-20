@@ -610,6 +610,10 @@ class BoardAccessibilityService : AccessibilityService() {
         cancelScheduledRead()
         lastOrientation = null
         identicalOrientations = 0
+        lastPositions = null
+        lastNodes = null
+        lastResult = null
+        identicalReads = 0
         moveTrackingActive = false
         game.reset()
         lastMoveCount = 0
