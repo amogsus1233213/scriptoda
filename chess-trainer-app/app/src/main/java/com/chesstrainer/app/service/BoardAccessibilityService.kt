@@ -438,26 +438,23 @@ class BoardAccessibilityService : AccessibilityService() {
     /**
      * Publishes the side the user plays ([AccessibilityData.userPlaysWhite]) once the tree has
      * shown the same orientation on [STABLE_READS] reads in a row. It assumes the user's side is
-     * at the bottom. A read that cannot tell the orientation clears it right away, because
-     * [AnalysisCoordinator] trusts a non-null value over its own detection.
+     * at the bottom. When the grid cannot be found (overlays, popups), the known orientation is
+     * kept — it is cleared explicitly when the target app is left ([AccessibilityData.onTargetLeft]).
      */
     private fun trackOrientation(whiteAtBottom: Boolean?) {
+        if (whiteAtBottom == null) {
+            identicalOrientations = 0
+            lastOrientation = null
+            return
+        }
         identicalOrientations =
-            if (whiteAtBottom != null && whiteAtBottom == lastOrientation) identicalOrientations + 1 else 1
+            if (whiteAtBottom == lastOrientation) identicalOrientations + 1 else 1
         lastOrientation = whiteAtBottom
 
-        // Fast-path: when orientation is completely unknown, accept the first reading
-        // (it needs only one confirmation instead of two).  This gets the arrows showing
-        // sooner when joining a game in progress.
         val needed = if (AccessibilityData.userPlaysWhite == null) 1 else STABLE_READS
-        val confirmed = whiteAtBottom?.takeIf { identicalOrientations >= needed }
-        if (AccessibilityData.userPlaysWhite != confirmed) {
-            AccessibilityData.userPlaysWhite = confirmed
-            DebugLog.i(TAG, "User plays " + when (confirmed) {
-                true -> "white"
-                false -> "black"
-                null -> "unknown colour (orientation not readable)"
-            })
+        if (identicalOrientations >= needed && AccessibilityData.userPlaysWhite != whiteAtBottom) {
+            AccessibilityData.userPlaysWhite = whiteAtBottom
+            DebugLog.i(TAG, "User plays " + if (whiteAtBottom) "white" else "black")
         }
     }
 

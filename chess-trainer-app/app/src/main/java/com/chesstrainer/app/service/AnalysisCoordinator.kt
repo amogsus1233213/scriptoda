@@ -553,6 +553,10 @@ class AnalysisCoordinator(
     @Volatile
     private var polledPlacement: String? = null
 
+    /** [SystemClock.elapsedRealtime] of the last [onFrame] call, or 0 if none yet. */
+    @Volatile
+    private var lastFrameTimeMs: Long = 0L
+
     /**
      * Set by the poll thread when the accessibility data had a gap (service disconnected or
      * restarted, or no read for [ACCESSIBILITY_GAP_MS]); consumed by the worker in
@@ -1297,11 +1301,22 @@ class AnalysisCoordinator(
             var handedOff = false
             try {
                 val positions = freshAccessibilityPositions() ?: return
-                polledPlacement = live
+                val capturedLive = live
                 val reportedOrientation = AccessibilityData.userPlaysWhite
+                // When screen capture frames are arriving, the poll only handles simple moves
+                // (clearMoveOnly); the frame path handles resyncs, new games, etc. When no
+                // frames have arrived recently (no MediaProjection permission, or capture
+                // stopped), the poll is the only processing path and must handle everything.
+                val framesActive = SystemClock.elapsedRealtime() - lastFrameTimeMs < 2000L
                 handedOff = submit {
                     try {
-                        processAccessibilityPositions(positions, reportedOrientation, null, clearMoveOnly = true)
+                        val processed = processAccessibilityPositions(
+                            positions, reportedOrientation, null, clearMoveOnly = framesActive,
+                        )
+                        // Only mark this placement as polled when it was actually processed.
+                        // Otherwise the next poll cycle retries it (e.g. after the frame path
+                        // settles the orientation, or clearMoveOnly is relaxed).
+                        if (processed) polledPlacement = capturedLive
                     } finally {
                         processing.set(false)
                     }
@@ -1475,6 +1490,7 @@ class AnalysisCoordinator(
 
     private fun onFrame(bitmap: Bitmap) {
         if (!running.get()) return
+        lastFrameTimeMs = SystemClock.elapsedRealtime()
 
         if (calibrationRequested.getAndSet(false)) {
             calibrate(bitmap)
@@ -1780,6 +1796,10 @@ class AnalysisCoordinator(
      * from [pollAccessibility], which have no frame and so no [board]) anything but an ordinary
      * move is ignored as well and left to the next frame.
      *
+     * Returns true when the position was actually processed (fed to [onPositionChanged]),
+     * false on any early exit. [pollAccessibility] uses this to decide whether the placement
+     * should be marked as polled: a position that was skipped is retried on the next cycle.
+     *
      * The accessibility squares are absolute, so the FEN is right whatever the orientation, but
      * the arrows are mapped to the screen with [whiteAtBottom]. That is therefore updated here
      * from [reportedOrientation] (accessibility service) or, failing that, by cross-checking the
@@ -1790,8 +1810,8 @@ class AnalysisCoordinator(
         reportedOrientation: Boolean?,
         board: ScreenBoard?,
         clearMoveOnly: Boolean = false,
-    ) {
-        if (!running.get()) return
+    ): Boolean {
+        if (!running.get()) return false
         // When the vision-based board locator has failed on many frames, the board may truly be
         // gone. But if the accessibility service still has fresh positions from the view tree,
         // the board IS there — the locator just can't find it visually (theme, arrows on the grid,
@@ -1801,7 +1821,7 @@ class AnalysisCoordinator(
             !AccessibilityData.isRecent(ACCESSIBILITY_CONFIRMED_MS)) {
             DebugLog.d(TAG, "processAccessibilityPositions: blocked — no board, missed=$accessibilityMissedBoards, " +
                 "a11y not recent (age=${System.currentTimeMillis() - AccessibilityData.lastUpdateTime}ms)")
-            return
+            return false
         }
         ensureTemplatesLoaded()
 
@@ -1823,7 +1843,7 @@ class AnalysisCoordinator(
                 FenConverter.positionsToFen(positions, whiteToMove)
             } catch (e: RuntimeException) {
                 Log.w(TAG, "Could not convert accessibility positions", e)
-                return
+                return false
             }
             Log.d(TAG, "Using accessibility data: ${positions.size} pieces, FEN: $fen")
         }
@@ -1831,11 +1851,11 @@ class AnalysisCoordinator(
         val placement = fen.substringBefore(' ')
         if (parsePlacement(placement) == null) {
             Log.w(TAG, "Ignoring malformed accessibility placement: $placement")
-            return
+            return false
         }
         if (accessibilityGap.getAndSet(false)) handleAccessibilityGap(placement)
         // Between frames ([pollAccessibility]) only an ordinary move is taken.
-        if (clearMoveOnly && currentFen != null && !isClearMoveFromCurrent(placement, reportedOrientation)) return
+        if (clearMoveOnly && currentFen != null && !isClearMoveFromCurrent(placement, reportedOrientation)) return false
 
         missedFrames = 0
         // Keep the arrow overlay aligned using the board rect from the accessibility tree.
@@ -1871,7 +1891,7 @@ class AnalysisCoordinator(
                     currentFen = null
                 }
             } else {
-                return
+                return false
             }
         }
         candidatePlacement = placement
@@ -1880,6 +1900,7 @@ class AnalysisCoordinator(
         candidateFramesSinceStable = 0
         stablePlacement = placement
         onPositionChanged(placement, fromAccessibility = true)
+        return true
     }
 
     /**
