@@ -1293,6 +1293,11 @@ class AnalysisCoordinator(
             if (live == polledPlacement) return
             DebugLog.d(TAG, "pollAccessibility: new placement detected (was ${polledPlacement?.take(20)}, now ${live.take(20)})")
             if (!processing.compareAndSet(false, true)) {
+                // Only interrupt if the live position differs from what the worker is searching.
+                // Otherwise the worker is already searching this position and an interrupt would
+                // discard its result, only for the poll to re-submit the same position next cycle.
+                val searching = searchingPlacement
+                if (searching != null && live == searching) return
                 DebugLog.d(TAG, "pollAccessibility: worker busy, interrupting stale search")
                 interruptStaleSearch()
                 return
@@ -1310,13 +1315,15 @@ class AnalysisCoordinator(
                 val framesActive = SystemClock.elapsedRealtime() - lastFrameTimeMs < 2000L
                 handedOff = submit {
                     try {
-                        val processed = processAccessibilityPositions(
+                        processAccessibilityPositions(
                             positions, reportedOrientation, null, clearMoveOnly = framesActive,
                         )
-                        // Only mark this placement as polled when it was actually processed.
-                        // Otherwise the next poll cycle retries it (e.g. after the frame path
-                        // settles the orientation, or clearMoveOnly is relaxed).
-                        if (processed) polledPlacement = capturedLive
+                        // Always mark this placement as polled so the 100ms poll does not
+                        // re-submit the same position every cycle.  Re-evaluation of a stable
+                        // position is handled inside processAccessibilityPositions (cooldown,
+                        // turnCorrected); and when positionStale discards results mid-search,
+                        // it clears polledPlacement so the poll retries.
+                        polledPlacement = capturedLive
                     } finally {
                         processing.set(false)
                     }
@@ -2818,6 +2825,7 @@ class AnalysisCoordinator(
         if (positionStale) {
             currentAnalyses = null
             stablePlacement = null
+            polledPlacement = null
             postOverlayClear(dropMateLine = mateLine == null)
             return
         }
@@ -2982,6 +2990,7 @@ class AnalysisCoordinator(
         if (positionStale) {
             currentAnalyses = null
             stablePlacement = null
+            polledPlacement = null
             postOverlayClear()
             postStatus("Board changed during analysis")
             return
