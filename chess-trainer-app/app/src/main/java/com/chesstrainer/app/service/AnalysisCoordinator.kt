@@ -1295,6 +1295,14 @@ class AnalysisCoordinator(
                     SystemClock.elapsedRealtime() - failedGaveUpAtMs > RETRY_COOLDOWN_MS
                 if (!cooldownExpired) return
                 DebugLog.d(TAG, "pollAccessibility: cooldown expired, re-submitting failed position")
+                // Reset the full failed state so the retry gets fresh attempts; without this
+                // retryIfAnalysisFailed would see the old retry count and immediately give up.
+                failedGaveUpAtMs = 0L
+                failedPlacement = null
+                failedRetries = 0
+                // Also clear stablePlacement so processAccessibilityPositions does not skip
+                // this position at its own stable-placement guard.
+                stablePlacement = null
             }
             DebugLog.d(TAG, "pollAccessibility: new placement detected (was ${polledPlacement?.take(20)}, now ${live.take(20)})")
             if (!processing.compareAndSet(false, true)) {
