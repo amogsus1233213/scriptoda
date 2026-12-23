@@ -1290,7 +1290,12 @@ class AnalysisCoordinator(
                 // Mark that we have accessibility data; the next frame will enable the full path.
                 accessibilityFrameSeen = true
             }
-            if (live == polledPlacement) return
+            if (live == polledPlacement) {
+                val cooldownExpired = failedGaveUpAtMs > 0 && failedPlacement == live &&
+                    SystemClock.elapsedRealtime() - failedGaveUpAtMs > RETRY_COOLDOWN_MS
+                if (!cooldownExpired) return
+                DebugLog.d(TAG, "pollAccessibility: cooldown expired, re-submitting failed position")
+            }
             DebugLog.d(TAG, "pollAccessibility: new placement detected (was ${polledPlacement?.take(20)}, now ${live.take(20)})")
             if (!processing.compareAndSet(false, true)) {
                 // Only interrupt if the live position differs from what the worker is searching.
@@ -2913,6 +2918,7 @@ class AnalysisCoordinator(
         val tracked = AccessibilityData.trackedFen
         if (placement != START_PLACEMENT && tracked != null && tracked.substringBefore(' ') == placement) {
             val f = fenFields(tracked)
+            sideToMove = f[1] == "w"
             val allowed = castlingRights
             castlingRights = f[2].filter { it in allowed }
             halfMoveClock = f[4].toIntOrNull()?.coerceAtLeast(0) ?: 0
