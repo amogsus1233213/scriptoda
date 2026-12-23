@@ -1457,10 +1457,12 @@ class AnalysisCoordinator(
         if (failedRetries >= MAX_ANALYSIS_RETRIES) {
             Log.w(TAG, "No analysis after $failedRetries retries, giving up on: $placement")
             failedGaveUpAtMs = SystemClock.elapsedRealtime()
+            postStatus("Analysis failed after $failedRetries retries")
             return
         }
         failedRetries++
         Log.w(TAG, "No analysis, retry $failedRetries of $MAX_ANALYSIS_RETRIES on the next frame: $placement")
+        postStatus("Retrying analysis ($failedRetries/$MAX_ANALYSIS_RETRIES)")
         stablePlacement = null
     }
 
@@ -2886,6 +2888,7 @@ class AnalysisCoordinator(
             lastMove = null
             lastClassified = null
             postOverlayClear()
+            postStatus("Waiting for your turn")
             return
         }
         // A position shown moments ago (duplicate or flickering events) is not searched again,
@@ -2924,7 +2927,11 @@ class AnalysisCoordinator(
             currentAnalyses = null
             stablePlacement = null
             postOverlayClear()
+            postStatus("Board changed during analysis")
             return
+        }
+        if (analyses.isNullOrEmpty()) {
+            postStatus("Analysis failed (engine=${engine != null}, ready=${engine?.isReady()})")
         }
         render()
         retryIfAnalysisFailed(placement, analyses)
