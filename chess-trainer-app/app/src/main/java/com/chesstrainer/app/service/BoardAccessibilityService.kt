@@ -256,6 +256,8 @@ class BoardAccessibilityService : AccessibilityService() {
             DebugLog.d(TAG, "readBoardNow: board parser found ${result.positions.size} pieces from ${result.boardNodesFound} board nodes")
             moveTrackingActive = false
             AccessibilityData.trackedFen = null
+            // Board pixel rect for arrow overlay positioning (accessibility-only path).
+            result.boardScreenRect?.let { AccessibilityData.boardScreenRect = it }
             // Side to move from the move list — read BEFORE publish so the coordinator sees
             // the correct whiteToMove as soon as it polls the new positions.
             val moves = MoveListReader.extract(nodes)

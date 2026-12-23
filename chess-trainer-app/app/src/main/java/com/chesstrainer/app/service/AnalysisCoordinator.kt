@@ -2,7 +2,10 @@ package com.chesstrainer.app.service
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Point
+import android.graphics.Rect
 import android.graphics.RectF
+import android.view.WindowManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -1835,6 +1838,8 @@ class AnalysisCoordinator(
         if (clearMoveOnly && currentFen != null && !isClearMoveFromCurrent(placement, reportedOrientation)) return
 
         missedFrames = 0
+        // Keep the arrow overlay aligned using the board rect from the accessibility tree.
+        AccessibilityData.boardScreenRect?.let { updateBoardBoundsFromAccessibility(it) }
         if (!boardVisible) {
             boardVisible = true
             lastHintStatus = null
@@ -2362,6 +2367,28 @@ class AnalysisCoordinator(
         if (rect.width() <= 0f || rect.height() <= 0f) return
 
         val landscape = bitmap.width > bitmap.height
+        val old = if (landscape) landscapeBounds else portraitBounds
+        if (old != null && closeTo(old, rect)) return
+        if (landscape) landscapeBounds = rect else portraitBounds = rect
+        postBoardBounds(force = true)
+    }
+
+    private fun updateBoardBoundsFromAccessibility(screenRect: Rect) {
+        val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        val size = Point()
+        @Suppress("DEPRECATION")
+        wm.defaultDisplay.getRealSize(size)
+        val sw = size.x.toFloat()
+        val sh = size.y.toFloat()
+        if (sw <= 0f || sh <= 0f) return
+        val rect = RectF(
+            (screenRect.left / sw).coerceIn(0f, 1f),
+            (screenRect.top / sh).coerceIn(0f, 1f),
+            (screenRect.right / sw).coerceIn(0f, 1f),
+            (screenRect.bottom / sh).coerceIn(0f, 1f),
+        )
+        if (rect.width() <= 0f || rect.height() <= 0f) return
+        val landscape = sw > sh
         val old = if (landscape) landscapeBounds else portraitBounds
         if (old != null && closeTo(old, rect)) return
         if (landscape) landscapeBounds = rect else portraitBounds = rect

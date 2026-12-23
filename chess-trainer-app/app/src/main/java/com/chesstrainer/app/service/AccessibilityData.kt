@@ -1,5 +1,6 @@
 package com.chesstrainer.app.service
 
+import android.graphics.Rect
 import com.chesstrainer.app.util.DebugLog
 
 /**
@@ -77,6 +78,9 @@ object AccessibilityData {
      */
     @Volatile var userTimeSeconds: Int? = null
 
+    /** Board area in absolute screen pixels, derived from accessibility node bounds; null when unknown. */
+    @Volatile var boardScreenRect: Rect? = null
+
     /**
      * Last positions that were read identically on at least two consecutive reads. Unlike
      * [detectedPositions], this skips the in-between states seen while a piece animates or is
@@ -131,6 +135,7 @@ object AccessibilityData {
         whiteToMove = null
         trackedFen = null
         userTimeSeconds = null
+        boardScreenRect = null
         detectedPositions = null
         lastStablePositions = null
         lastUpdateTime = 0L
@@ -149,6 +154,7 @@ object AccessibilityData {
         whiteToMove = null
         trackedFen = null
         userTimeSeconds = null
+        boardScreenRect = null
         lastStablePositions = null
         positionChangeCount = 0
         lastViewDump = ""

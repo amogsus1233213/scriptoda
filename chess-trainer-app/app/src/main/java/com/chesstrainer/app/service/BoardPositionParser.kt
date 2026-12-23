@@ -1,9 +1,11 @@
 package com.chesstrainer.app.service
 
+import android.graphics.Rect
 import com.chesstrainer.app.util.DebugLog
 import java.text.Normalizer
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 private typealias Node = ViewTreeReader.NodeData
@@ -56,6 +58,8 @@ object BoardPositionParser {
         val whiteAtBottom: Boolean? = null,
         /** Why [positions] is null although board nodes were found (for logging); else null. */
         val rejectReason: String? = null,
+        /** Board area in absolute screen pixels, derived from the fitted grid; null when no grid. */
+        val boardScreenRect: Rect? = null,
     )
 
     // Regexes come first: the word tables below are normalised with them during initialisation.
@@ -138,6 +142,7 @@ object BoardPositionParser {
                 nodeCount = nodes.size,
                 boardNodesFound = 1,
                 whiteAtBottom = squareGrid?.whiteAtBottom,
+                boardScreenRect = squareGrid?.toScreenRect(),
             )
         }
 
@@ -190,7 +195,7 @@ object BoardPositionParser {
         val whiteAtBottom = grid?.takeIf { it.reliable }?.whiteAtBottom
         if (boardNodes == 0 && unresolved == 0 && conflicts == 0) {
             DebugLog.d(TAG, "parse: no piece data found in described nodes")
-            return ParseResult(null, null, nodes.size, 0, whiteAtBottom)
+            return ParseResult(null, null, nodes.size, 0, whiteAtBottom, boardScreenRect = grid?.toScreenRect())
         }
         val reject = when {
             conflicts > 0 -> "$conflicts piece descriptions contradict each other"
@@ -206,6 +211,7 @@ object BoardPositionParser {
             boardNodesFound = boardNodes,
             whiteAtBottom = whiteAtBottom,
             rejectReason = reject,
+            boardScreenRect = grid?.toScreenRect(),
         )
     }
 
@@ -386,6 +392,20 @@ object BoardPositionParser {
             abs((node.centerX - x0) / dx - (square[0] - 'a')),
             abs((node.centerY - y0) / dy - (square[1] - '1')),
         )
+
+        /** Board bounding box in screen pixels (from a1-corner to h8-corner, inclusive of cells). */
+        fun toScreenRect(): Rect {
+            val halfDx = abs(dx) / 2.0
+            val halfDy = abs(dy) / 2.0
+            val x1 = x0 - halfDx
+            val x2 = x0 + 7 * dx + (if (dx > 0) halfDx else -halfDx)
+            val y1 = y0 - halfDy
+            val y2 = y0 + 7 * dy + (if (dy > 0) halfDy else -halfDy)
+            return Rect(
+                min(x1, x2).toInt(), min(y1, y2).toInt(),
+                max(x1, x2).toInt(), max(y1, y2).toInt(),
+            )
+        }
     }
 
     /**
