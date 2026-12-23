@@ -20,8 +20,12 @@ object MoveListReader {
     )
     private val CASTLING = Regex("^[oO0]-[oO0](-[oO0])?[+#!?]*$")
 
+    private val COMBINED_MOVE = Regex("^(\\d+)\\.\\s+(.+)$")
+
     fun extract(nodes: List<ViewTreeReader.NodeData>): List<ExtractedMove> {
-        // Collect all TextViews with their position for ordering
+        // Collect all TextViews with their position for ordering.
+        // Chess.com may put the move number and notation in one TextView (e.g. "1. e4 ")
+        // or in separate nodes. Split combined text so both formats work.
         val textNodes = mutableListOf<Triple<Int, Int, String>>() // (x, y, text)
         for (n in nodes) {
             val text = n.text?.trim() ?: continue
@@ -29,6 +33,18 @@ object MoveListReader {
             if (n.className != "android.widget.TextView") continue
             if (isMoveNumber(text) || isChessMove(text)) {
                 textNodes.add(Triple(n.boundsLeft, n.boundsTop, text))
+            } else {
+                // Try splitting combined text like "1. e4" or "1. e4 e5"
+                val parts = text.split("\\s+".toRegex()).filter { it.isNotEmpty() }
+                if (parts.size >= 2) {
+                    var offset = 0
+                    for (part in parts) {
+                        if (isMoveNumber(part) || isChessMove(part)) {
+                            textNodes.add(Triple(n.boundsLeft + offset, n.boundsTop, part))
+                        }
+                        offset++
+                    }
+                }
             }
         }
 

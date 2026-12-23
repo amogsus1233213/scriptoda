@@ -256,14 +256,16 @@ class BoardAccessibilityService : AccessibilityService() {
             DebugLog.d(TAG, "readBoardNow: board parser found ${result.positions.size} pieces from ${result.boardNodesFound} board nodes")
             moveTrackingActive = false
             AccessibilityData.trackedFen = null
-            publish(result)
-            // Side to move from the move list — only when the board parser produced the position.
-            // When move tracking is active, game.white is authoritative (set in publishFromMoveList).
+            // Side to move from the move list — read BEFORE publish so the coordinator sees
+            // the correct whiteToMove as soon as it polls the new positions.
             val moves = MoveListReader.extract(nodes)
             if (moves.isNotEmpty()) {
                 AccessibilityData.whiteToMove = !moves.last().isWhite
-                DebugLog.d(TAG, "readBoardNow: side-to-move from move list: ${if (!moves.last().isWhite) "white" else "black"}")
+                DebugLog.d(TAG, "readBoardNow: side-to-move from move list (${moves.size} moves): ${if (!moves.last().isWhite) "white" else "black"}")
+            } else {
+                DebugLog.d(TAG, "readBoardNow: move list reader found no moves in ${nodes.size} nodes")
             }
+            publish(result)
         } else {
             DebugLog.d(TAG, "readBoardNow: board parser found no positions (reject: ${result.rejectReason}), trying move list fallback")
             publishFromMoveList(nodes, result)

@@ -2892,7 +2892,11 @@ class AnalysisCoordinator(
             Log.d(TAG, "resyncTo: opponent's turn — sideToMove=$sideToMove, " +
                 "userIsWhite=$userIsWhiteSide (whiteAtBottom=$whiteAtBottom, " +
                 "lastKnown=$lastKnownOrientation, freshWtm=${freshWhiteToMove()})")
-            postStatus("Opponent's turn (move=${if (sideToMove) "w" else "b"}, you=${if (userIsWhiteSide) "w" else "b"})")
+            if (placement == START_PLACEMENT) {
+                postStatus("Waiting for opponent's first move")
+            } else {
+                postStatus("Waiting for your turn")
+            }
             return
         }
         // A position shown moments ago (duplicate or flickering events) is not searched again,
