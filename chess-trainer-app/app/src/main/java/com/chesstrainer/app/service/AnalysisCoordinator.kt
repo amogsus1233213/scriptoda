@@ -2880,7 +2880,8 @@ class AnalysisCoordinator(
         }
         currentFen = fen
         currentAnalyses = null
-        if (sideToMove != (whiteAtBottom ?: lastKnownOrientation ?: true)) {
+        val userIsWhiteSide = whiteAtBottom ?: lastKnownOrientation ?: true
+        if (sideToMove != userIsWhiteSide) {
             previousFen = null
             previousAnalysis = null
             currentAnalyses = null
@@ -2888,7 +2889,10 @@ class AnalysisCoordinator(
             lastMove = null
             lastClassified = null
             postOverlayClear()
-            postStatus("Waiting for your turn")
+            Log.d(TAG, "resyncTo: opponent's turn — sideToMove=$sideToMove, " +
+                "userIsWhite=$userIsWhiteSide (whiteAtBottom=$whiteAtBottom, " +
+                "lastKnown=$lastKnownOrientation, freshWtm=${freshWhiteToMove()})")
+            postStatus("Opponent's turn (move=${if (sideToMove) "w" else "b"}, you=${if (userIsWhiteSide) "w" else "b"})")
             return
         }
         // A position shown moments ago (duplicate or flickering events) is not searched again,
