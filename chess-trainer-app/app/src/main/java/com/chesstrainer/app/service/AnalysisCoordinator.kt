@@ -15,7 +15,7 @@ import com.chesstrainer.app.engine.MoveClassifier
 import com.chesstrainer.app.engine.MoveClass
 import com.chesstrainer.app.engine.MoveCommentary
 import com.chesstrainer.app.engine.PositionValidator
-import com.chesstrainer.app.engine.StockfishEngine
+import com.chesstrainer.app.engine.AnalysisEngine
 import com.chesstrainer.app.service.AccessibilityData
 import com.chesstrainer.app.service.FenConverter
 import com.chesstrainer.app.ui.MoveColors
@@ -45,8 +45,8 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import com.chesstrainer.app.util.UiPacer
-import com.chesstrainer.app.util.WeightedPicker
+import com.chesstrainer.app.util.PresentationTimer
+import com.chesstrainer.app.util.SelectionStrategy
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -69,7 +69,7 @@ import kotlin.math.max
  *     the user's reply starts without waiting for the next frame.
  *  4. A new placement is diffed against the previous one to recover the move that was played,
  *     which also tells whose turn it is now. The move is classified with [MoveClassifier] and
- *     the new position is analysed by Stockfish.
+ *     the new position is analysed by the engine.
  *  5. On the user's turn the overlay shows the engine's best move, the classification of the
  *     opponent's last move and the evaluation. On the opponent's turn it shows feedback on the
  *     move the user just played (arrow of that move + its classification).
@@ -175,11 +175,11 @@ class AnalysisCoordinator(
         private const val RETRY_COOLDOWN_MS = 10_000L
 
         /**
-         * The engine binary, shipped as `jniLibs/arm64-v8a/libstockfish.so`. Android 10+ refuses
-         * to execute files from app-writable storage (targetSdk >= 29), so the binary must be run
-         * from the native library directory, where the installer extracts it (legacy packaging).
+         * The engine binary, shipped as a native lib. Android 10+ refuses to execute files from
+         * app-writable storage (targetSdk >= 29), so the binary must be run from the native
+         * library directory, where the installer extracts it (legacy packaging).
          */
-        private const val STOCKFISH_NATIVE_LIB = "libstockfish.so"
+        private const val ENGINE_NATIVE_LIB = "libstockfish.so"
 
         private const val TEMPLATES_FILE = "board_templates.txt"
 
@@ -350,7 +350,7 @@ class AnalysisCoordinator(
     private val frameListener = ScreenCaptureService.Companion.FrameListener { bitmap -> onFrame(bitmap) }
 
     @Volatile
-    private var engine: StockfishEngine? = null
+    private var engine: AnalysisEngine? = null
 
     @Volatile
     private var templates: Templates? = null
@@ -473,8 +473,8 @@ class AnalysisCoordinator(
      * can be overtaken between the check and the use.
      */
     private var mateLine: MateLine? = null
-    private val picker = WeightedPicker.create()
-    private val pacer = UiPacer.create()
+    private val picker = SelectionStrategy.create()
+    private val pacer = PresentationTimer.create()
 
     /**
      * Set by [advanceMateLine] when the move it recorded was the mating move of the line (the
@@ -745,13 +745,22 @@ class AnalysisCoordinator(
     private fun initEngine() {
         if (engine != null) return
         val nativeDir = appContext.applicationInfo.nativeLibraryDir
-        val binary = nativeDir?.let { File(it, STOCKFISH_NATIVE_LIB) }
-        if (binary == null || !binary.exists() || !binary.canExecute()) {
-            Log.e(TAG, "Stockfish binary not found or not executable in $nativeDir")
-            postStatus("Stockfish binary not found")
+        val binary = nativeDir?.let { File(it, ENGINE_NATIVE_LIB) }
+        if (binary == null || !binary.exists()) {
+            Log.e(TAG, "Analysis binary not found in $nativeDir")
+            postStatus("Analysis binary not found")
             return
         }
-        val e = StockfishEngine(binary.absolutePath)
+        if (!binary.canExecute()) {
+            Log.w(TAG, "Analysis binary not executable, setting execute permission")
+            binary.setExecutable(true)
+        }
+        if (!binary.canExecute()) {
+            Log.e(TAG, "Analysis binary still not executable after chmod in $nativeDir")
+            postStatus("Analysis binary not executable")
+            return
+        }
+        val e = AnalysisEngine(binary.absolutePath)
         engine = e
         postStatus(if (e.start()) "Engine ready" else "Engine failed to start")
     }
@@ -836,7 +845,7 @@ class AnalysisCoordinator(
         if (distance > MAX_SQUARE_JUMP) return
         val swing = abs(evalWhite - previousEval)
         if (swing <= EVAL_SWING_WARN_CP) return
-        val mateInvolved = best.mate != null || abs(previousEval) >= StockfishEngine.MATE_SCORE - 1000
+        val mateInvolved = best.mate != null || abs(previousEval) >= AnalysisEngine.MATE_SCORE - 1000
         Log.w(TAG, "Eval swing of $swing cp between consecutive analyses ($previousEval -> " +
             "$evalWhite, white's POV, $distance squares changed): " +
             (if (mateInvolved) "a forced mate appeared or disappeared" else "possible UCI desync") +
@@ -1020,7 +1029,7 @@ class AnalysisCoordinator(
 
     /** [best] with its mate score dropped: a clearly winning move with no line behind it. */
     private fun withoutMate(best: AnalysisResult): AnalysisResult {
-        val cap = StockfishEngine.UNPROVEN_MATE_CP
+        val cap = AnalysisEngine.UNPROVEN_MATE_CP
         return best.copy(
             mate = null,
             eval = best.eval.coerceIn(-cap, cap),
@@ -1070,7 +1079,7 @@ class AnalysisCoordinator(
         if (analyses.none { it.mate != null }) return analyses
         if (PositionValidator.sideNotToMoveInCheck(fen)) {
             Log.w(TAG, "Mate scores dropped, the side not to move is in check (wrong side to move): $fen")
-            val cap = StockfishEngine.UNPROVEN_MATE_CP
+            val cap = AnalysisEngine.UNPROVEN_MATE_CP
             return analyses.map { if (it.mate == null) it else it.copy(mate = null, eval = it.eval.coerceIn(-cap, cap)) }
         }
         return analyses.map { result ->
@@ -1085,7 +1094,7 @@ class AnalysisCoordinator(
 
     /**
      * Makes sure the PV of a forced mate by the side to move holds every move of the mate that
-     * [premoveLines] draws. Stockfish regularly reports "mate in 3" with a PV of one or two
+     * [premoveLines] draws. The engine regularly reports "mate in 3" with a PV of one or two
      * moves (lines cut short by the hash table, fail-high / fail-low output, a search stopped
      * mid-iteration), and without the later moves no premove arrow can be drawn at all. The
      * missing moves are asked for by searching the position at the end of the known PV, which
@@ -1148,7 +1157,7 @@ class AnalysisCoordinator(
                     "expected $expectedMate; score replaced by mate in $implied, premoves dropped: $fen")
                 return best.copy(
                     mate = implied,
-                    eval = StockfishEngine.MATE_SCORE - implied,
+                    eval = AnalysisEngine.MATE_SCORE - implied,
                     pv = listOf(best.bestMove),
                     mateConfirmed = next.mateConfirmed,
                     previousMate = null,
@@ -2985,7 +2994,7 @@ class AnalysisCoordinator(
             val move = result.bestMove
             if (move.length < 4) return@mapIndexedNotNull null
             val rank = index + 1
-            val evalCp = result.eval.coerceIn(-StockfishEngine.MATE_SCORE, StockfishEngine.MATE_SCORE) * sign
+            val evalCp = result.eval.coerceIn(-AnalysisEngine.MATE_SCORE, AnalysisEngine.MATE_SCORE) * sign
             val mateIn = result.mate?.let { it * sign }
 
             // result.mate is from the side to move's POV, which is the user here (usersTurn).

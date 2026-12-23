@@ -37,7 +37,7 @@ object MoveClassifier {
 
     /** Above any realistic non-mate evaluation, so only mate scores saturate. */
     private const val EVAL_CAP = 5_000
-    private const val MATE_THRESHOLD = StockfishEngine.MATE_SCORE - 1_000
+    private const val MATE_THRESHOLD = AnalysisEngine.MATE_SCORE - 1_000
 
     private const val EXCELLENT_MAX = 10      // CPL < 10
     private const val GOOD_MAX = 50           // 10 <= CPL < 50
@@ -87,7 +87,7 @@ object MoveClassifier {
      *   for a move that is not the engine's best move
      */
     fun classify(
-        engine: StockfishEngine,
+        engine: AnalysisEngine,
         fen: String,
         playedMove: String,
         analysisBefore: AnalysisResult,
@@ -195,7 +195,7 @@ object MoveClassifier {
 
     /** True if [move] holds the position while every alternative loses. */
     private fun isOnlyMove(
-        engine: StockfishEngine,
+        engine: AnalysisEngine,
         fen: String,
         move: String,
         depth: Int,

@@ -1,7 +1,7 @@
 package com.chesstrainer.app
 
 import com.chesstrainer.app.engine.AnalysisResult
-import com.chesstrainer.app.engine.StockfishEngine
+import com.chesstrainer.app.engine.AnalysisEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * UCI output parsing of [StockfishEngine]. The constructor only stores the binary path, so an
+ * UCI output parsing of [AnalysisEngine]. The constructor only stores the binary path, so an
  * engine is created without starting any process. parseInfo / buildResults are private and are
  * called through reflection.
  *
@@ -17,9 +17,9 @@ import org.junit.Test
  * is covered here through its token handed to buildResults ("bestmove e2e4 ponder e7e5" ->
  * "e2e4"; "bestmove (none)" -> "(none)").
  */
-class StockfishEngineParsingTest {
+class AnalysisEngineParsingTest {
 
-    private val engine = StockfishEngine("/nonexistent/stockfish")
+    private val engine = AnalysisEngine("/nonexistent/engine")
 
     private fun parseInfo(line: String): Any? = Reflect.call(engine, "parseInfo", line)
 
@@ -60,7 +60,7 @@ class StockfishEngineParsingTest {
     }
 
     @Test
-    fun parsesNegativeMateAndFullStockfishLine() {
+    fun parsesNegativeMateAndFullEngineLine() {
         val line = "info depth 24 seldepth 31 multipv 2 score mate -4 nodes 1234567 nps 987654 " +
             "hashfull 412 tbhits 0 time 1250 pv g8f6 d1h5 f6h5 f1c4"
         val info = parseInfo(line)!!
@@ -130,12 +130,12 @@ class StockfishEngineParsingTest {
         )
         assertEquals("h5f7", results[0].bestMove)
         assertEquals(1, results[0].mate)
-        assertEquals(StockfishEngine.MATE_SCORE - 1, results[0].eval)
+        assertEquals(AnalysisEngine.MATE_SCORE - 1, results[0].eval)
         assertTrue(results[0].mateConfirmed)
 
         val losing = buildResults("bestmove e8e7", "info depth 12 score mate -2 pv e8e7 d1h5")
         assertEquals(-2, losing[0].mate)
-        assertEquals(-StockfishEngine.MATE_SCORE + 2, losing[0].eval)
+        assertEquals(-AnalysisEngine.MATE_SCORE + 2, losing[0].eval)
     }
 
     @Test
@@ -143,7 +143,7 @@ class StockfishEngineParsingTest {
         val mated = buildResults("bestmove (none)", "info depth 0 score mate 0")
         assertEquals("", mated[0].bestMove)
         assertEquals(0, mated[0].mate)
-        assertEquals(-StockfishEngine.MATE_SCORE, mated[0].eval)
+        assertEquals(-AnalysisEngine.MATE_SCORE, mated[0].eval)
 
         val nothing = buildResults("bestmove (none)")
         assertEquals(listOf(AnalysisResult("", 0, null, 0, emptyList())), nothing)

@@ -13,7 +13,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 
 /**
- * Reads the chess.com board from the accessibility tree and publishes it in [AccessibilityData].
+ * Reads the target app's layout from the accessibility tree and publishes it in [AccessibilityData].
  *
  * Reads are throttled to one per [MIN_INTERVAL_MS]. An event that arrives sooner is not dropped:
  * it schedules a read for the end of the interval, so the final state after a burst of events (a
@@ -28,7 +28,7 @@ class BoardAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val TAG = "BoardA11y"
-        private const val TARGET_PACKAGE = "com.chess"
+        private const val MONITORED_APP = "com.chess"
 
         /** Shortest time between two view tree reads. */
         private const val MIN_INTERVAL_MS = 200L
@@ -166,7 +166,7 @@ class BoardAccessibilityService : AccessibilityService() {
                 type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
             ) return
 
-            if (pkg != TARGET_PACKAGE) {
+            if (pkg != MONITORED_APP) {
                 // Another window came to the front. Content changes elsewhere (such as the status
                 // bar clock) do not mean the chess app is gone.
                 if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
@@ -287,7 +287,7 @@ class BoardAccessibilityService : AccessibilityService() {
                 var returned = false
                 try {
                     activePackage = active.packageName?.toString()
-                    if (activePackage == TARGET_PACKAGE) {
+                    if (activePackage == MONITORED_APP) {
                         DebugLog.d(TAG, "findTargetRoot: found target in active window")
                         returned = true
                         return active
@@ -314,7 +314,7 @@ class BoardAccessibilityService : AccessibilityService() {
                 val root = window.root ?: continue
                 var kept = false
                 try {
-                    if (root.packageName?.toString() != TARGET_PACKAGE) continue
+                    if (root.packageName?.toString() != MONITORED_APP) continue
                     window.getBoundsInScreen(bounds)
                     val area = bounds.width().toLong() * bounds.height()
                     if (area > bestArea) {
@@ -334,7 +334,7 @@ class BoardAccessibilityService : AccessibilityService() {
             AccessibilityData.lastRejectReason = if (activePackage == null && windowCount == 0) {
                 "No active window"
             } else {
-                "Active package: $activePackage, no $TARGET_PACKAGE window among $windowCount windows"
+                "Active package: $activePackage, no $MONITORED_APP window among $windowCount windows"
             }
         }
         return best

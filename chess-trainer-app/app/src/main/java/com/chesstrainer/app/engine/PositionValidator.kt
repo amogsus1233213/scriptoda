@@ -4,7 +4,7 @@ package com.chesstrainer.app.engine
  * Sanity checks on what goes into and comes out of the engine. Pure functions without Android
  * dependencies; callers decide how to log and what to skip.
  *
- * A malformed FEN makes Stockfish search garbage (or crash), and a bestmove that does not fit
+ * A malformed FEN makes the engine search garbage (or crash), and a bestmove that does not fit
  * the position it was asked about means the UCI conversation is out of sync, so neither must
  * reach the overlay.
  */

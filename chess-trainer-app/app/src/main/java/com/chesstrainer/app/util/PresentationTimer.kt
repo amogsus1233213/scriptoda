@@ -2,10 +2,10 @@ package com.chesstrainer.app.util
 
 import java.util.Random
 
-class UiPacer private constructor(private val rng: Random) {
+class PresentationTimer private constructor(private val rng: Random) {
 
     companion object {
-        fun create(seed: Long? = null) = UiPacer(if (seed != null) Random(seed) else Random())
+        fun create(seed: Long? = null) = PresentationTimer(if (seed != null) Random(seed) else Random())
     }
 
     fun computeWait(difficulty: Int, obvious: Boolean): Long {

@@ -4,10 +4,10 @@ import java.util.Random
 
 data class PickResult(val index: Int, val promoted: Boolean, val gap: Int)
 
-class WeightedPicker private constructor(private val rng: Random) {
+class SelectionStrategy private constructor(private val rng: Random) {
 
     companion object {
-        fun create(seed: Long? = null) = WeightedPicker(if (seed != null) Random(seed) else Random())
+        fun create(seed: Long? = null) = SelectionStrategy(if (seed != null) Random(seed) else Random())
     }
 
     fun <T> pick(items: List<T>, scoreOf: (T) -> Int, margin: Int = 40, pct: Int = 25): PickResult {

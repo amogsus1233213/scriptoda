@@ -279,7 +279,7 @@ object MoveCommentary {
     /** Within this margin (centipawns) the game counts as roughly equal. */
     private const val LEVEL_CP = 75
     /** Evaluations at or beyond this are forced mates; pawn counts are meaningless there. */
-    private const val MATE_EVAL_CP = StockfishEngine.MATE_SCORE - 1_000
+    private const val MATE_EVAL_CP = AnalysisEngine.MATE_SCORE - 1_000
     /** From this loss (centipawns) on, the coach always says how much the move cost. */
     private const val SIGNIFICANT_LOSS_CP = 50
     /** Above this loss the exact pawn count is no longer quoted, only "more than". */

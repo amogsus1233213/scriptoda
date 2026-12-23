@@ -20,7 +20,7 @@ import kotlin.concurrent.withLock
  * When the engine reports a forced mate, [mate] holds the number of moves to mate
  * (positive = side to move mates, negative = side to move gets mated, 0 = side to
  * move is already checkmated) and [eval] is set to a large value
- * ([StockfishEngine.MATE_SCORE] minus the mate distance) with the matching sign.
+ * ([AnalysisEngine.MATE_SCORE] minus the mate distance) with the matching sign.
  */
 data class AnalysisResult(
     val bestMove: String,       // UCI format e.g. "e2e4"; empty if there is no legal move
@@ -52,7 +52,7 @@ data class AnalysisResult(
 )
 
 /**
- * Runs a Stockfish binary as a child process and talks to it over UCI.
+ * Runs a native analysis binary as a child process and talks to it over UCI.
  *
  * Engine output is consumed by a dedicated daemon reader thread and handed to callers
  * through a queue. All searches are serialized through a lock, so the instance can be
@@ -66,7 +66,7 @@ data class AnalysisResult(
  * engine is started again. The reduced size is kept for the lifetime of this instance, so a size
  * that got the engine killed is not tried again. [hashMb] tells the size in use.
  */
-class StockfishEngine(private val binaryPath: String) {
+class AnalysisEngine(private val binaryPath: String) {
 
     companion object {
         /** Base value used to represent mate scores in centipawns. */
@@ -78,7 +78,7 @@ class StockfishEngine(private val binaryPath: String) {
          */
         const val UNPROVEN_MATE_CP = 5_000
 
-        private const val TAG = "StockfishEngine"
+        private const val TAG = "AnalysisEngine"
 
         private const val ANALYSIS_TIMEOUT_MS = 10_000L
         private const val HANDSHAKE_TIMEOUT_MS = 5_000L
@@ -204,7 +204,7 @@ class StockfishEngine(private val binaryPath: String) {
                     } catch (_: IOException) {
                     }
                 }
-            }, "stockfish-reader").apply {
+            }, "engine-reader").apply {
                 isDaemon = true
             }
 
@@ -728,7 +728,7 @@ class StockfishEngine(private val binaryPath: String) {
      * Turns the stored lines into results, best line first.
      *
      * The bestmove is not always the first move of the multipv 1 line in [infos]: with several
-     * search threads Stockfish may take its answer from a helper thread, whose line it prints
+     * search threads the engine may take its answer from a helper thread, whose line it prints
      * last and often at a lower depth than the one already stored (so it is not stored), and a
      * stopped search can fall back to an earlier move. A forced mate must survive that, but the
      * mate score must not be put on a move it was not found for. [byFirstMove] holds the latest

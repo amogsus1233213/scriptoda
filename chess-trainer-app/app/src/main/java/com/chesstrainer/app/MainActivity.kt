@@ -643,7 +643,22 @@ class MainActivity : AppCompatActivity() {
         screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent())
     }
 
+    private fun isAccessibilityServiceEnabled(): Boolean {
+        val enabledServices = Settings.Secure.getString(
+            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        val myService = "$packageName/${com.chesstrainer.app.service.BoardAccessibilityService::class.java.canonicalName}"
+        return enabledServices.split(':').any { it.equals(myService, ignoreCase = true) }
+    }
+
     private fun startServices(resultCode: Int, data: Intent) {
+        if (!isAccessibilityServiceEnabled()) {
+            Toast.makeText(this,
+                "⚠ Accessibility Service is OFF — enable it in Settings → Accessibility → Installed Services",
+                Toast.LENGTH_LONG).show()
+            setStatus("⚠ Enable Accessibility Service in Settings")
+        }
+
         val captureIntent = Intent(this, ScreenCaptureService::class.java).apply {
             putExtra(EXTRA_RESULT_CODE, resultCode)
             putExtra(ScreenCaptureService.EXTRA_DATA, data)
@@ -658,9 +673,20 @@ class MainActivity : AppCompatActivity() {
         boardFound = false
         refreshUi()
         updateAllStatuses()
+
+        // Check again after a delay — the service may connect asynchronously
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (running && !AccessibilityData.serviceConnected) {
+                Toast.makeText(this,
+                    "⚠ Accessibility Service not connected — go to Settings → Accessibility and enable it",
+                    Toast.LENGTH_LONG).show()
+                setStatus("⚠ Accessibility Service not connected")
+            }
+        }, 5000)
+
         // Set after refreshUi() so the generic "Running" text doesn't overwrite it;
         // the coordinator replaces this via statusListener once it finds the board.
-        setStatus("Looking for chess board...")
+        if (isAccessibilityServiceEnabled()) setStatus("Looking for chess board...")
 
         // Auto-open chess.com app
         try {
