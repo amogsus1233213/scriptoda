@@ -2452,25 +2452,12 @@ class AnalysisCoordinator(
         postBoardBounds(force = true)
     }
 
+    @Volatile private var accessibilityScreenRect: RectF? = null
+
     private fun updateBoardBoundsFromAccessibility(screenRect: Rect) {
-        val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
-        val size = Point()
-        @Suppress("DEPRECATION")
-        wm.defaultDisplay.getRealSize(size)
-        val sw = size.x.toFloat()
-        val sh = size.y.toFloat()
-        if (sw <= 0f || sh <= 0f) return
-        val rect = RectF(
-            (screenRect.left / sw).coerceIn(0f, 1f),
-            (screenRect.top / sh).coerceIn(0f, 1f),
-            (screenRect.right / sw).coerceIn(0f, 1f),
-            (screenRect.bottom / sh).coerceIn(0f, 1f),
-        )
+        val rect = RectF(screenRect)
         if (rect.width() <= 0f || rect.height() <= 0f) return
-        val landscape = sw > sh
-        val old = if (landscape) landscapeBounds else portraitBounds
-        if (old != null && closeTo(old, rect)) return
-        if (landscape) landscapeBounds = rect else portraitBounds = rect
+        accessibilityScreenRect = rect
         postBoardBounds(force = true)
     }
 
@@ -3875,11 +3862,13 @@ class AnalysisCoordinator(
     private fun postBoardBounds(force: Boolean) {
         val portrait = portraitBounds?.let { RectF(it) } ?: RectF()
         val landscape = landscapeBounds?.let { RectF(it) } ?: RectF()
-        if (portrait.isEmpty() && landscape.isEmpty()) return
+        val a11yRect = accessibilityScreenRect?.let { RectF(it) }
+        if (portrait.isEmpty() && landscape.isEmpty() && a11yRect == null) return
         mainHandler.post {
             val overlay = OverlayService.instance ?: return@post
             if (force || overlay !== boundsDeliveredTo) {
                 overlay.setBoardBounds(portrait, landscape)
+                if (a11yRect != null) overlay.setAbsoluteBoardBounds(a11yRect)
                 boundsDeliveredTo = overlay
             }
         }

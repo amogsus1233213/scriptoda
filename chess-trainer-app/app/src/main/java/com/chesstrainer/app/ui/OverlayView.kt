@@ -420,6 +420,11 @@ class OverlayService : Service() {
         }
     }
 
+    fun setAbsoluteBoardBounds(rect: RectF) {
+        val r = RectF(rect)
+        mainHandler.post { arrowView?.setAbsoluteBoardBounds(r) }
+    }
+
     // ---------------------------------------------------------------------------------------
     // Window setup
     // ---------------------------------------------------------------------------------------
@@ -923,6 +928,7 @@ class ArrowView(
 
     private var portraitBounds: RectF? = null
     private var landscapeBounds: RectF? = null
+    private var absoluteScreenBounds: RectF? = null
 
     private var arrows: List<ArrowData> = emptyList()
     /** [arrows] in draw order (highest rank first), computed in [setArrows]. */
@@ -1026,6 +1032,11 @@ class ArrowView(
     fun setBoardBounds(portrait: RectF, landscape: RectF) {
         portraitBounds = RectF(portrait)
         landscapeBounds = RectF(landscape)
+        invalidate()
+    }
+
+    fun setAbsoluteBoardBounds(rect: RectF) {
+        absoluteScreenBounds = RectF(rect)
         invalidate()
     }
 
@@ -1445,13 +1456,21 @@ class ArrowView(
     private fun withAlpha(color: Int, alpha: Int): Int =
         Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
 
-    /** Converts the screen-ratio board bounds for the current orientation into view pixels. */
     private fun boardRectInView(): RectF? {
+        getLocationOnScreen(location)
+        val abs = absoluteScreenBounds
+        if (abs != null && abs.width() > 0f && abs.height() > 0f) {
+            return RectF(
+                abs.left - location[0],
+                abs.top - location[1],
+                abs.right - location[0],
+                abs.bottom - location[1],
+            )
+        }
         val screen = screenSizeProvider()
         if (screen.x <= 0 || screen.y <= 0) return null
         val ratios = (if (screen.x > screen.y) landscapeBounds else portraitBounds) ?: return null
         if (ratios.width() <= 0f || ratios.height() <= 0f) return null
-        getLocationOnScreen(location)
         return RectF(
             ratios.left * screen.x - location[0],
             ratios.top * screen.y - location[1],

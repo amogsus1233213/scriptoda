@@ -431,12 +431,6 @@ class AnalysisEngine(private val binaryPath: String) {
         val queue = lines
 
         queue.clear()
-        if (!send("isready") ||
-            waitForLine(queue, deadlineAfter(READY_TIMEOUT_MS)) { it == "readyok" } == null
-        ) {
-            markDeadIfNeeded()
-            return null
-        }
 
         if (lineCount != currentMultiPv) {
             if (!send("setoption name MultiPV value $lineCount")) {
