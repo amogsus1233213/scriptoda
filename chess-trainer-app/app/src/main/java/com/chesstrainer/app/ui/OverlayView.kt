@@ -29,7 +29,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
-import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
@@ -178,15 +177,6 @@ class OverlayService : Service() {
         var instance: OverlayService? = null
             private set
 
-        /**
-         * Screen dimensions in the overlay's own coordinate space, set each time [screenSize]
-         * is called. The coordinator reads this to ensure the ratio conversion in
-         * [updateBoardBoundsFromAccessibility] matches the ratio-to-pixel conversion in
-         * [ArrowView.boardRectInView].
-         */
-        @Volatile
-        var overlayScreenSize: Point? = null
-            private set
 
         fun canDrawOverlays(context: Context): Boolean = Settings.canDrawOverlays(context)
     }
@@ -281,7 +271,6 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         instance = null
-        overlayScreenSize = null
         mainHandler.removeCallbacksAndMessages(null)
         arrowView?.let { removeWindow(it) }
         panelRoot?.let { removeWindow(it) }
@@ -699,17 +688,10 @@ class OverlayService : Service() {
     }
 
     private fun screenSize(): Point {
-        val p = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bounds = windowManager.currentWindowMetrics.bounds
-            Point(bounds.width(), bounds.height())
-        } else {
-            val metrics = DisplayMetrics()
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay.getRealMetrics(metrics)
-            Point(metrics.widthPixels, metrics.heightPixels)
-        }
-        overlayScreenSize = p
-        return p
+        val size = Point()
+        @Suppress("DEPRECATION")
+        windowManager.defaultDisplay.getRealSize(size)
+        return size
     }
 
     // ---------------------------------------------------------------------------------------

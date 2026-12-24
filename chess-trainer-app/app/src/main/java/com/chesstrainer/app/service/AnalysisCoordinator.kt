@@ -2453,20 +2453,12 @@ class AnalysisCoordinator(
     }
 
     private fun updateBoardBoundsFromAccessibility(screenRect: Rect) {
-        val sw: Float
-        val sh: Float
-        val overlaySize = OverlayService.overlayScreenSize
-        if (overlaySize != null && overlaySize.x > 0 && overlaySize.y > 0) {
-            sw = overlaySize.x.toFloat()
-            sh = overlaySize.y.toFloat()
-        } else {
-            val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
-            val size = Point()
-            @Suppress("DEPRECATION")
-            wm.defaultDisplay.getRealSize(size)
-            sw = size.x.toFloat()
-            sh = size.y.toFloat()
-        }
+        val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        val size = Point()
+        @Suppress("DEPRECATION")
+        wm.defaultDisplay.getRealSize(size)
+        val sw = size.x.toFloat()
+        val sh = size.y.toFloat()
         if (sw <= 0f || sh <= 0f) return
         val rect = RectF(
             (screenRect.left / sw).coerceIn(0f, 1f),
