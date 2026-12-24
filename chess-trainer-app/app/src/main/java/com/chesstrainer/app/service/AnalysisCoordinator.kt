@@ -1291,17 +1291,21 @@ class AnalysisCoordinator(
                 accessibilityFrameSeen = true
             }
             if (live == polledPlacement) {
+                // A retry is pending when retryIfAnalysisFailed cleared stablePlacement
+                // but polledPlacement still blocks the poll from re-submitting.
+                val retryPending = failedRetries in 1 until MAX_ANALYSIS_RETRIES &&
+                    failedPlacement == live && stablePlacement == null
                 val cooldownExpired = failedGaveUpAtMs > 0 && failedPlacement == live &&
                     SystemClock.elapsedRealtime() - failedGaveUpAtMs > RETRY_COOLDOWN_MS
-                if (!cooldownExpired) return
-                DebugLog.d(TAG, "pollAccessibility: cooldown expired, re-submitting failed position")
-                // Reset the full failed state so the retry gets fresh attempts; without this
-                // retryIfAnalysisFailed would see the old retry count and immediately give up.
-                failedGaveUpAtMs = 0L
-                failedPlacement = null
-                failedRetries = 0
-                // Also clear stablePlacement so processAccessibilityPositions does not skip
-                // this position at its own stable-placement guard.
+                if (!retryPending && !cooldownExpired) return
+                if (cooldownExpired) {
+                    DebugLog.d(TAG, "pollAccessibility: cooldown expired, re-submitting failed position")
+                    failedGaveUpAtMs = 0L
+                    failedPlacement = null
+                    failedRetries = 0
+                } else {
+                    DebugLog.d(TAG, "pollAccessibility: retry pending ($failedRetries/$MAX_ANALYSIS_RETRIES), re-submitting")
+                }
                 stablePlacement = null
             }
             DebugLog.d(TAG, "pollAccessibility: new placement detected (was ${polledPlacement?.take(20)}, now ${live.take(20)})")
@@ -1332,10 +1336,7 @@ class AnalysisCoordinator(
                             positions, reportedOrientation, null, clearMoveOnly = framesActive,
                         )
                         // Always mark this placement as polled so the 100ms poll does not
-                        // re-submit the same position every cycle.  Re-evaluation of a stable
-                        // position is handled inside processAccessibilityPositions (cooldown,
-                        // turnCorrected); and when positionStale discards results mid-search,
-                        // it clears polledPlacement so the poll retries.
+                        // re-submit the same position every cycle.
                         polledPlacement = capturedLive
                     } finally {
                         processing.set(false)
