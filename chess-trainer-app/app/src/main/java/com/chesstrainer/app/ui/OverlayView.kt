@@ -178,6 +178,16 @@ class OverlayService : Service() {
         var instance: OverlayService? = null
             private set
 
+        /**
+         * Screen dimensions in the overlay's own coordinate space, set each time [screenSize]
+         * is called. The coordinator reads this to ensure the ratio conversion in
+         * [updateBoardBoundsFromAccessibility] matches the ratio-to-pixel conversion in
+         * [ArrowView.boardRectInView].
+         */
+        @Volatile
+        var overlayScreenSize: Point? = null
+            private set
+
         fun canDrawOverlays(context: Context): Boolean = Settings.canDrawOverlays(context)
     }
 
@@ -271,6 +281,7 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         instance = null
+        overlayScreenSize = null
         mainHandler.removeCallbacksAndMessages(null)
         arrowView?.let { removeWindow(it) }
         panelRoot?.let { removeWindow(it) }
@@ -688,7 +699,7 @@ class OverlayService : Service() {
     }
 
     private fun screenSize(): Point {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val p = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val bounds = windowManager.currentWindowMetrics.bounds
             Point(bounds.width(), bounds.height())
         } else {
@@ -697,6 +708,8 @@ class OverlayService : Service() {
             windowManager.defaultDisplay.getRealMetrics(metrics)
             Point(metrics.widthPixels, metrics.heightPixels)
         }
+        overlayScreenSize = p
+        return p
     }
 
     // ---------------------------------------------------------------------------------------
