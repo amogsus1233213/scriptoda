@@ -141,7 +141,7 @@ class AnalysisCoordinator(
         private const val LINE_HOLD_MAX_SQUARES = 6
 
         /** Time (ms) of one follow-up search that completes a mate PV; see [completeMatePv]. */
-        private const val MATE_PV_STEP_MS = 200
+        private const val MATE_PV_STEP_MS = 100
 
         /** Most follow-up searches spent on completing one mate PV. */
         private const val MATE_PV_MAX_ROUNDS = 3
@@ -1010,7 +1010,7 @@ class AnalysisCoordinator(
             } else {
                 DebugLog.d(TAG, "analyzeMulti: engine dead (hash=${e.hashMb}), re-creating after delay")
                 engine = null
-                try { Thread.sleep(300) } catch (_: InterruptedException) { }
+                try { Thread.sleep(50) } catch (_: InterruptedException) { }
                 if (!running.get()) return raw
                 initEngine()
             }

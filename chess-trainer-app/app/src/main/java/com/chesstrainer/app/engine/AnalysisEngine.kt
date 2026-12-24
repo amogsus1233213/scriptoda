@@ -101,7 +101,7 @@ class AnalysisEngine(private val binaryPath: String) {
          */
         private const val HASH_READY_TIMEOUT_MS = 10_000L
         /** Time to let the binary load from flash before sending the first command. */
-        private const val STARTUP_WAIT_MS = 200L
+        private const val STARTUP_WAIT_MS = 50L
         /** Number of final search depths compared by [AnalysisResult.evalSwing]. */
         private const val SWING_DEPTHS = 4
 

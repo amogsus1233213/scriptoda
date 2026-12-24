@@ -31,7 +31,7 @@ class BoardAccessibilityService : AccessibilityService() {
         private const val MONITORED_APP = "com.chess"
 
         /** Shortest time between two view tree reads. */
-        private const val MIN_INTERVAL_MS = 200L
+        private const val MIN_INTERVAL_MS = 100L
 
         /**
          * While the chess app is in front the tree is read again at least this often, events or
@@ -41,7 +41,7 @@ class BoardAccessibilityService : AccessibilityService() {
         private const val HEARTBEAT_MS = 1000L
 
         /** Identical consecutive reads after which a position or orientation counts as stable. */
-        private const val STABLE_READS = 2
+        private const val STABLE_READS = 1
 
         /** Nodes included in [AccessibilityData.lastViewDump]. */
         private const val DUMP_NODES = 100

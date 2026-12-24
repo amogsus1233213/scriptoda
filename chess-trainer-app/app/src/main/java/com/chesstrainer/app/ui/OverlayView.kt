@@ -688,9 +688,10 @@ class OverlayService : Service() {
     }
 
     private fun screenSize(): Point {
+        val wm = applicationContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val size = Point()
         @Suppress("DEPRECATION")
-        windowManager.defaultDisplay.getRealSize(size)
+        wm.defaultDisplay.getRealSize(size)
         return size
     }
 
