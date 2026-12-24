@@ -767,11 +767,13 @@ class AnalysisCoordinator(
             postStatus("Analysis binary not executable")
             return
         }
+        System.gc()
+        Runtime.getRuntime().gc()
         val e = AnalysisEngine(binary.absolutePath)
         engine = e
         val started = e.start()
-        DebugLog.d(TAG, "initEngine: started=$started, ready=${e.isReady()}")
-        postStatus(if (started) "Engine ready" else "Engine failed to start")
+        DebugLog.d(TAG, "initEngine: started=$started, ready=${e.isReady()}, lastErr=${e.lastStartError}")
+        postStatus(if (started) "Engine ready (hash=${e.hashMb}MB)" else "Engine failed: ${e.lastStartError ?: "unknown"}")
     }
 
     private fun analyze(fen: String): AnalysisResult? {
@@ -1000,8 +1002,10 @@ class AnalysisCoordinator(
                     Log.w(TAG, "Could not shut the unresponsive engine down", ex)
                 }
             } else {
-                DebugLog.d(TAG, "analyzeMulti: engine dead (hash=${e.hashMb}), re-creating")
+                DebugLog.d(TAG, "analyzeMulti: engine dead (hash=${e.hashMb}), re-creating after delay")
                 engine = null
+                try { Thread.sleep(1000) } catch (_: InterruptedException) { }
+                if (!running.get() || positionStale) return raw
                 initEngine()
             }
         }

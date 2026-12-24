@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import com.chesstrainer.app.util.DebugLog
 
 /**
  * Result of a single engine search.
@@ -88,11 +89,11 @@ class AnalysisEngine(private val binaryPath: String) {
         private const val QUIT_WAIT_MS = 1_000L
         private const val DESTROY_WAIT_MS = 500L
         private const val POLL_INTERVAL_MS = 100L
-        private const val ENGINE_THREADS = 6
+        private const val ENGINE_THREADS = 2
         /** First hash size tried. See the class comment for the fallback. */
-        private const val ENGINE_HASH_MB = 64
+        private const val ENGINE_HASH_MB = 16
         /** The hash size is never reduced below this. */
-        private const val MIN_HASH_MB = 16
+        private const val MIN_HASH_MB = 8
         /**
          * Time given to the engine to allocate and clear the hash table ("setoption name Hash",
          * "ucinewgame"). Clearing a large table on a phone short of memory takes far longer than
@@ -133,6 +134,10 @@ class AnalysisEngine(private val binaryPath: String) {
     @Volatile var hashMb = 0
         private set
 
+    /** Human-readable reason the most recent start() failed, or null if it succeeded. */
+    @Volatile var lastStartError: String? = null
+        private set
+
     private enum class Launch { READY, HASH_FAILED, FAILED }
 
     /**
@@ -144,27 +149,42 @@ class AnalysisEngine(private val binaryPath: String) {
     fun start(): Boolean = synchronized(stateLock) { startLocked() }
 
     private fun startLocked(): Boolean {
-        if (isReady()) return true
+        if (isReady()) { lastStartError = null; return true }
         var startupFailures = 0
         while (true) {
             val hash = targetHashMb.coerceAtLeast(MIN_HASH_MB)
+            val mem = memAvailableMb()
+            DebugLog.d(TAG, "startLocked: attempt ${startupFailures + 1}, hash=$hash MB, memAvail=${mem ?: "?"} MB")
+            System.gc()
+            Runtime.getRuntime().gc()
             when (launch(hash)) {
                 Launch.READY -> {
                     hashMb = hash
-                    Log.i(TAG, "Engine ready: Hash=$hash MB, Threads=$ENGINE_THREADS" +
+                    lastStartError = null
+                    DebugLog.i(TAG, "Engine ready: Hash=$hash MB, Threads=$ENGINE_THREADS" +
                         if (hash < ENGINE_HASH_MB) " (reduced from $ENGINE_HASH_MB MB)" else "")
                     return true
                 }
                 Launch.FAILED -> {
                     startupFailures++
+                    val err = "Process died before UCI handshake (attempt $startupFailures, hash=$hash MB, memAvail=${mem ?: "?"} MB)"
+                    DebugLog.e(TAG, err)
+                    lastStartError = err
                     if (startupFailures > 2 || !reduceHash("process died during startup")) {
                         Log.e(TAG, "Engine does not start even with Hash=$hash MB; giving up for now")
                         return false
                     }
+                    try { Thread.sleep(500) } catch (_: InterruptedException) { return false }
                 }
-                Launch.HASH_FAILED -> if (!reduceHash("could not be allocated")) {
-                    Log.e(TAG, "Engine does not start even with Hash=$hash MB; giving up for now")
-                    return false
+                Launch.HASH_FAILED -> {
+                    val err = "Hash=$hash MB could not be allocated (memAvail=${mem ?: "?"} MB)"
+                    DebugLog.w(TAG, err)
+                    lastStartError = err
+                    if (!reduceHash("could not be allocated")) {
+                        Log.e(TAG, "Engine does not start even with Hash=$hash MB; giving up for now")
+                        return false
+                    }
+                    try { Thread.sleep(300) } catch (_: InterruptedException) { return false }
                 }
             }
         }
@@ -187,12 +207,13 @@ class AnalysisEngine(private val binaryPath: String) {
     /** One launch attempt with a hash table of [hash] MB. Leaves no process behind on failure. */
     private fun launch(hash: Int): Launch {
         shutdownProcess()
-        Log.i(TAG, "Starting engine with Hash=$hash MB (device MemAvailable: ${memAvailableMb() ?: "?"} MB)")
+        DebugLog.d(TAG, "launch: Hash=$hash MB, memAvail=${memAvailableMb() ?: "?"} MB, binary=$binaryPath")
 
         return try {
             val p = ProcessBuilder(binaryPath)
                 .redirectErrorStream(true)
                 .start()
+            DebugLog.d(TAG, "launch: process started (pid=${try { p.hashCode() } catch (_: Exception) { "?" }})")
             val queue = LinkedBlockingQueue<String>()
             val reader = BufferedReader(InputStreamReader(p.inputStream))
             val thread = Thread({
@@ -225,16 +246,18 @@ class AnalysisEngine(private val binaryPath: String) {
             if (!send("uci") ||
                 waitForLine(queue, deadlineAfter(HANDSHAKE_TIMEOUT_MS)) { it == "uciok" } == null
             ) {
-                Log.e(TAG, "No uciok from the engine (${describeExit(p)})")
+                val exit = describeExit(p)
+                DebugLog.e(TAG, "launch: no uciok ($exit, alive=${p.isAlive})")
                 shutdownProcess()
                 return Launch.FAILED
             }
+            DebugLog.d(TAG, "launch: uciok received")
 
             // Threads first and on its own: a failure here has nothing to do with the hash size.
             if (!send("setoption name Threads value $ENGINE_THREADS") || !send("isready") ||
                 waitForLine(queue, deadlineAfter(READY_TIMEOUT_MS)) { it == "readyok" } == null
             ) {
-                Log.e(TAG, "Engine did not accept Threads=$ENGINE_THREADS (${describeExit(p)})")
+                DebugLog.e(TAG, "launch: Threads=$ENGINE_THREADS rejected (${describeExit(p)})")
                 shutdownProcess()
                 return Launch.FAILED
             }
@@ -263,12 +286,11 @@ class AnalysisEngine(private val binaryPath: String) {
             initialized = true
             Launch.READY
         } catch (e: IOException) {
-            Log.e(TAG, "Could not launch the engine", e)
+            DebugLog.e(TAG, "launch: IOException: ${e.message}")
             shutdownProcess()
             Launch.FAILED
         } catch (e: RuntimeException) {
-            // SecurityException and anything else the process launch can throw.
-            Log.e(TAG, "Could not launch the engine", e)
+            DebugLog.e(TAG, "launch: ${e.javaClass.simpleName}: ${e.message}")
             shutdownProcess()
             Launch.FAILED
         }
