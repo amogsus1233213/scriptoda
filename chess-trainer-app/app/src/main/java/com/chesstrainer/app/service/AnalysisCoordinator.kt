@@ -170,7 +170,7 @@ class AnalysisCoordinator(
         private const val STALE_ANALYSIS_MS = 2000L
 
         /** How often the search of one placement is repeated after it gave no analysis. */
-        private const val MAX_ANALYSIS_RETRIES = 2
+        private const val MAX_ANALYSIS_RETRIES = 3
         /** How often in a row a position is read again after its worker task threw. */
         private const val MAX_WORKER_FAILURE_RETRIES = 3
 
@@ -987,20 +987,22 @@ class AnalysisCoordinator(
             null
         }
         if (raw.isNullOrEmpty()) {
-            DebugLog.d(TAG, "analyzeMulti: engine returned nothing (ready=${e.isReady()})")
+            DebugLog.d(TAG, "analyzeMulti: engine returned nothing (ready=${e.isReady()}, hash=${e.hashMb})")
         } else {
             DebugLog.d(TAG, "analyzeMulti: engine returned ${raw.size} lines, best=${raw[0].bestMove}")
         }
-        // Null (as opposed to a result cut short by an interrupt) means the engine did not answer
-        // at all. A process that died is restarted by the next call on its own, but one that is
-        // alive and no longer answering would fail every search from here on, leaving every
-        // position without arrows. It is torn down so the retry starts a fresh process.
-        if (raw == null && running.get() && !positionStale && e.isReady()) {
-            Log.w(TAG, "Engine is alive but gave no answer; restarting it")
-            try {
-                e.quit()
-            } catch (ex: RuntimeException) {
-                Log.w(TAG, "Could not shut the unresponsive engine down", ex)
+        if (raw == null && running.get() && !positionStale) {
+            if (e.isReady()) {
+                DebugLog.d(TAG, "analyzeMulti: engine alive but gave no answer; restarting")
+                try {
+                    e.quit()
+                } catch (ex: RuntimeException) {
+                    Log.w(TAG, "Could not shut the unresponsive engine down", ex)
+                }
+            } else {
+                DebugLog.d(TAG, "analyzeMulti: engine dead (hash=${e.hashMb}), re-creating")
+                engine = null
+                initEngine()
             }
         }
         val validated = validatedAnalyses(fen, raw)
@@ -1345,11 +1347,15 @@ class AnalysisCoordinator(
                 // (clearMoveOnly); the frame path handles resyncs, new games, etc. When no
                 // frames have arrived recently (no MediaProjection permission, or capture
                 // stopped), the poll is the only processing path and must handle everything.
+                // Retries (same placement re-submitted after a failed analysis) must bypass
+                // clearMoveOnly: the position hasn't changed, so it's not a "simple move from
+                // current", but it still needs to be processed.
+                val isRetry = capturedLive == polledPlacement
                 val framesActive = SystemClock.elapsedRealtime() - lastFrameTimeMs < 2000L
                 handedOff = submit {
                     try {
                         processAccessibilityPositions(
-                            positions, reportedOrientation, null, clearMoveOnly = framesActive,
+                            positions, reportedOrientation, null, clearMoveOnly = framesActive && !isRetry,
                         )
                         // Always mark this placement as polled so the 100ms poll does not
                         // re-submit the same position every cycle.

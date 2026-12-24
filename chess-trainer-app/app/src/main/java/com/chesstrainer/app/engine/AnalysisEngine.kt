@@ -90,9 +90,9 @@ class AnalysisEngine(private val binaryPath: String) {
         private const val POLL_INTERVAL_MS = 100L
         private const val ENGINE_THREADS = 6
         /** First hash size tried. See the class comment for the fallback. */
-        private const val ENGINE_HASH_MB = 256
+        private const val ENGINE_HASH_MB = 64
         /** The hash size is never reduced below this. */
-        private const val MIN_HASH_MB = 64
+        private const val MIN_HASH_MB = 16
         /**
          * Time given to the engine to allocate and clear the hash table ("setoption name Hash",
          * "ucinewgame"). Clearing a large table on a phone short of memory takes far longer than
@@ -145,6 +145,7 @@ class AnalysisEngine(private val binaryPath: String) {
 
     private fun startLocked(): Boolean {
         if (isReady()) return true
+        var startupFailures = 0
         while (true) {
             val hash = targetHashMb.coerceAtLeast(MIN_HASH_MB)
             when (launch(hash)) {
@@ -154,7 +155,13 @@ class AnalysisEngine(private val binaryPath: String) {
                         if (hash < ENGINE_HASH_MB) " (reduced from $ENGINE_HASH_MB MB)" else "")
                     return true
                 }
-                Launch.FAILED -> return false
+                Launch.FAILED -> {
+                    startupFailures++
+                    if (startupFailures > 2 || !reduceHash("process died during startup")) {
+                        Log.e(TAG, "Engine does not start even with Hash=$hash MB; giving up for now")
+                        return false
+                    }
+                }
                 Launch.HASH_FAILED -> if (!reduceHash("could not be allocated")) {
                     Log.e(TAG, "Engine does not start even with Hash=$hash MB; giving up for now")
                     return false
