@@ -754,22 +754,24 @@ class AnalysisCoordinator(
         val nativeDir = appContext.applicationInfo.nativeLibraryDir
         val binary = nativeDir?.let { File(it, ENGINE_NATIVE_LIB) }
         if (binary == null || !binary.exists()) {
-            Log.e(TAG, "Analysis binary not found in $nativeDir")
+            DebugLog.d(TAG, "initEngine: binary not found in $nativeDir")
             postStatus("Analysis binary not found")
             return
         }
         if (!binary.canExecute()) {
-            Log.w(TAG, "Analysis binary not executable, setting execute permission")
+            DebugLog.d(TAG, "initEngine: setting execute permission")
             binary.setExecutable(true)
         }
         if (!binary.canExecute()) {
-            Log.e(TAG, "Analysis binary still not executable after chmod in $nativeDir")
+            DebugLog.d(TAG, "initEngine: binary not executable after chmod")
             postStatus("Analysis binary not executable")
             return
         }
         val e = AnalysisEngine(binary.absolutePath)
         engine = e
-        postStatus(if (e.start()) "Engine ready" else "Engine failed to start")
+        val started = e.start()
+        DebugLog.d(TAG, "initEngine: started=$started, ready=${e.isReady()}")
+        postStatus(if (started) "Engine ready" else "Engine failed to start")
     }
 
     private fun analyze(fen: String): AnalysisResult? {
@@ -965,16 +967,30 @@ class AnalysisCoordinator(
      * [searchMs] (the same budget the overlay was told to count down from).
      */
     private fun analyzeMulti(fen: String, searchMs: Int = searchTimeMs()): List<AnalysisResult>? {
-        val e = engine ?: return null
-        if (!running.get()) return null
-        if (!isAnalyzable(fen)) return null
+        val e = engine ?: run {
+            DebugLog.d(TAG, "analyzeMulti: engine is NULL")
+            return null
+        }
+        if (!running.get()) {
+            DebugLog.d(TAG, "analyzeMulti: not running")
+            return null
+        }
+        if (!isAnalyzable(fen)) {
+            DebugLog.d(TAG, "analyzeMulti: not analyzable: $fen")
+            return null
+        }
+        DebugLog.d(TAG, "analyzeMulti: calling engine for $fen (${searchMs}ms)")
         val raw = try {
             e.analyzeMultiPv(fen, depth, NUM_LINES, moveTimeMs = searchMs)
         } catch (ex: RuntimeException) {
-            Log.e(TAG, "Multi-PV analysis failed for $fen", ex)
+            DebugLog.d(TAG, "analyzeMulti: engine exception: ${ex.message}")
             null
         }
-        if (raw.isNullOrEmpty()) Log.w(TAG, "Engine returned no analysis (ready=${e.isReady()}) for $fen")
+        if (raw.isNullOrEmpty()) {
+            DebugLog.d(TAG, "analyzeMulti: engine returned nothing (ready=${e.isReady()})")
+        } else {
+            DebugLog.d(TAG, "analyzeMulti: engine returned ${raw.size} lines, best=${raw[0].bestMove}")
+        }
         // Null (as opposed to a result cut short by an interrupt) means the engine did not answer
         // at all. A process that died is restarted by the next call on its own, but one that is
         // alive and no longer answering would fail every search from here on, leaving every
@@ -1487,6 +1503,7 @@ class AnalysisCoordinator(
         if (!analyses.isNullOrEmpty()) {
             failedPlacement = null
             failedRetries = 0
+            DebugLog.d(TAG, "retryCheck: analysis OK, clearing failure state")
             return
         }
         if (failedPlacement != placement) {
@@ -1494,13 +1511,13 @@ class AnalysisCoordinator(
             failedRetries = 0
         }
         if (failedRetries >= MAX_ANALYSIS_RETRIES) {
-            Log.w(TAG, "No analysis after $failedRetries retries, giving up on: $placement")
+            DebugLog.d(TAG, "retryCheck: giving up after $failedRetries retries")
             failedGaveUpAtMs = SystemClock.elapsedRealtime()
             postStatus("Analysis failed after $failedRetries retries")
             return
         }
         failedRetries++
-        Log.w(TAG, "No analysis, retry $failedRetries of $MAX_ANALYSIS_RETRIES on the next frame: $placement")
+        DebugLog.d(TAG, "retryCheck: retry $failedRetries/$MAX_ANALYSIS_RETRIES, clearing stablePlacement")
         postStatus("Retrying analysis ($failedRetries/$MAX_ANALYSIS_RETRIES)")
         stablePlacement = null
     }
@@ -1832,7 +1849,10 @@ class AnalysisCoordinator(
         board: ScreenBoard?,
         clearMoveOnly: Boolean = false,
     ): Boolean {
-        if (!running.get()) return false
+        if (!running.get()) {
+            DebugLog.d(TAG, "processA11y: not running, returning")
+            return false
+        }
         // When the vision-based board locator has failed on many frames, the board may truly be
         // gone. But if the accessibility service still has fresh positions from the view tree,
         // the board IS there — the locator just can't find it visually (theme, arrows on the grid,
@@ -1853,30 +1873,30 @@ class AnalysisCoordinator(
         val fen: String
         if (trackedFen != null && AccessibilityData.isRecent()) {
             fen = trackedFen
-            Log.d(TAG, "Using tracked FEN from accessibility service: $fen")
+            DebugLog.d(TAG, "processA11y: using tracked FEN: $fen")
         } else {
-            // Side to move: keep the tracked side if known, otherwise default to white. The actual
-            // mover is recovered by move inference in onPositionChanged once a move is diffed.
             val whiteToMove = freshWhiteToMove()
                 ?: currentFen?.let { sideToMoveIsWhite(it) }
                 ?: true
             fen = try {
                 FenConverter.positionsToFen(positions, whiteToMove)
             } catch (e: RuntimeException) {
-                Log.w(TAG, "Could not convert accessibility positions", e)
+                DebugLog.d(TAG, "processA11y: FEN conversion failed: ${e.message}")
                 return false
             }
-            Log.d(TAG, "Using accessibility data: ${positions.size} pieces, FEN: $fen")
+            DebugLog.d(TAG, "processA11y: ${positions.size} pieces, wtm=$whiteToMove, FEN=$fen")
         }
 
         val placement = fen.substringBefore(' ')
         if (parsePlacement(placement) == null) {
-            Log.w(TAG, "Ignoring malformed accessibility placement: $placement")
+            DebugLog.d(TAG, "processA11y: malformed placement: $placement")
             return false
         }
         if (accessibilityGap.getAndSet(false)) handleAccessibilityGap(placement)
-        // Between frames ([pollAccessibility]) only an ordinary move is taken.
-        if (clearMoveOnly && currentFen != null && !isClearMoveFromCurrent(placement, reportedOrientation)) return false
+        if (clearMoveOnly && currentFen != null && !isClearMoveFromCurrent(placement, reportedOrientation)) {
+            DebugLog.d(TAG, "processA11y: clearMoveOnly rejected (not a simple move)")
+            return false
+        }
 
         missedFrames = 0
         // Keep the arrow overlay aligned using the board rect from the accessibility tree.
@@ -1894,7 +1914,6 @@ class AnalysisCoordinator(
         if (placement == stablePlacement) {
             val cooldownRetry = failedGaveUpAtMs > 0 && failedPlacement == placement &&
                 SystemClock.elapsedRealtime() - failedGaveUpAtMs > RETRY_COOLDOWN_MS
-            // Stranded as "opponent's turn" but an authoritative source now says user's turn.
             val cur = currentFen
             val userWhite = whiteAtBottom ?: lastKnownOrientation
             val authWhiteToMove = freshWhiteToMove()
@@ -1912,6 +1931,7 @@ class AnalysisCoordinator(
                     currentFen = null
                 }
             } else {
+                DebugLog.d(TAG, "processA11y: same as stablePlacement, skipping")
                 return false
             }
         }
@@ -1920,6 +1940,7 @@ class AnalysisCoordinator(
         candidateHistory.clear()
         candidateFramesSinceStable = 0
         stablePlacement = placement
+        DebugLog.d(TAG, "processA11y: calling onPositionChanged, placement=${placement.take(20)}")
         onPositionChanged(placement, fromAccessibility = true)
         return true
     }
@@ -2467,7 +2488,12 @@ class AnalysisCoordinator(
         val orientationKnown = whiteAtBottom != null || lastKnownOrientation != null
         val userIsWhite = whiteAtBottom ?: lastKnownOrientation ?: true
         var prevFen = currentFen
-        val after = parsePlacement(placement) ?: return
+        DebugLog.d(TAG, "onPosChanged: userIsWhite=$userIsWhite, prevFen=${prevFen?.take(30)}, " +
+            "engine=${engine != null}, mateLine=${mateLine != null}")
+        val after = parsePlacement(placement) ?: run {
+            DebugLog.d(TAG, "onPosChanged: parsePlacement failed")
+            return
+        }
 
         // A forced mate is being followed and the user has queued its next move(s) as premoves.
         // Chess apps draw a queued premove on the board at once, so the board shows the user's
@@ -2513,6 +2539,8 @@ class AnalysisCoordinator(
         } else {
             null
         }
+        DebugLog.d(TAG, "onPosChanged: moveInference=${move?.uci ?: "null"}, " +
+            "moveWhite=${move?.white}")
 
         // A user-colored piece moved while currentFen says it is the opponent's turn: this is a
         // queued premove, not a real move. premovePreviewBase may have missed it (the board picture
@@ -2615,6 +2643,7 @@ class AnalysisCoordinator(
         if (move == null && fromAccessibility && allowPreview &&
             holdMateLine(placement, after, prevFen, userIsWhite)
         ) {
+            DebugLog.d(TAG, "onPosChanged: mateLine held, returning")
             return
         }
         lineHoldSinceMs = 0L
@@ -2674,16 +2703,15 @@ class AnalysisCoordinator(
             }
             mateLine = null
             lastCommittedMate = null
-            resyncTo(
-                placement,
-                after,
-                if (placement == START_PLACEMENT) true else resyncSideToMove(placement, prevFen, userIsWhite),
-            )
+            val resyncWtm = if (placement == START_PLACEMENT) true else resyncSideToMove(placement, prevFen, userIsWhite)
+            DebugLog.d(TAG, "onPosChanged: no move found → resyncTo (wtm=$resyncWtm, userIsWhite=$userIsWhite)")
+            resyncTo(placement, after, resyncWtm)
             return
         }
 
         guardedPlacement = null
         guardedCount = 0
+        DebugLog.d(TAG, "onPosChanged: move found ${move.uci}, white=${move.white}, isOpponentTurn=${!move.white != userIsWhite}")
 
         // --- Cross-validate with move inference: same-side-moves sanity check ---
         if (lastInferredMoverWasWhite == move.white) {
@@ -2737,8 +2765,7 @@ class AnalysisCoordinator(
         val opponentJustMoved = move.white != userIsWhite
 
         if (isOpponentTurn) {
-            // User just moved → opponent's turn now.  Clear overlay and skip analysis of the new
-            // position; the user's move is still classified (time-limited) for later feedback.
+            DebugLog.d(TAG, "onPosChanged: opponent's turn (user just moved ${move.uci})")
             previousFen = beforeFen
             previousAnalysis = beforeAnalysis
             currentAnalyses = null
@@ -2809,8 +2836,10 @@ class AnalysisCoordinator(
             EngineStats.whiteAtBottom = whiteAtBottom
             return
         }
+        DebugLog.d(TAG, "onPosChanged: user's turn, analyzing $newFen")
         val newAnalyses = recentlyShown(newFen) ?: run {
             val searchMs = searchTimeMs()
+            DebugLog.d(TAG, "onPosChanged: starting engine search (${searchMs}ms)")
             postOverlayThinking(searchMs)
             analyzeInterruptibly(newFen, screenPlacement, searchMs)
         }
@@ -2823,6 +2852,8 @@ class AnalysisCoordinator(
         lastMove = move
         lastClassified = null
         EngineStats.movesAnalyzed++
+        DebugLog.d(TAG, "onPosChanged: analysis done, results=${newAnalyses?.size ?: 0}, " +
+            "best=${newAnalyses?.firstOrNull()?.bestMove}, stale=$positionStale")
         EngineStats.lastFen = newFen
         EngineStats.whiteAtBottom = whiteAtBottom
         val best = newAnalyses?.firstOrNull()
@@ -2911,12 +2942,10 @@ class AnalysisCoordinator(
 
     /** Starts tracking from [placement] without a known previous move. */
     private fun resyncTo(placement: String, board: CharArray, whiteToMove: Boolean) {
-        // Prefer the accessibility service's side-to-move when available; the caller's guess
-        // (typically userIsWhite) is only a fallback.
-        // The starting position is always white's move. The service only updates its
-        // side-to-move while the move list has moves, so at a rematch it still holds the value
-        // of the game before.
         var sideToMove = if (placement == START_PLACEMENT) true else freshWhiteToMove() ?: whiteToMove
+        val userIsWhiteSideEarly = whiteAtBottom ?: lastKnownOrientation ?: true
+        DebugLog.d(TAG, "resyncTo: sideToMove=$sideToMove, userIsWhite=$userIsWhiteSideEarly, " +
+            "freshWtm=${freshWhiteToMove()}, engine=${engine != null}")
         castlingRights = castlingFromPlacement(board)
         halfMoveClock = 0
         fullMoveNumber = 1
@@ -2960,9 +2989,8 @@ class AnalysisCoordinator(
             lastMove = null
             lastClassified = null
             postOverlayClear()
-            Log.d(TAG, "resyncTo: opponent's turn — sideToMove=$sideToMove, " +
-                "userIsWhite=$userIsWhiteSide (whiteAtBottom=$whiteAtBottom, " +
-                "lastKnown=$lastKnownOrientation, freshWtm=${freshWhiteToMove()})")
+            DebugLog.d(TAG, "resyncTo: OPPONENT TURN — stm=$sideToMove, user=$userIsWhiteSide, " +
+                "wab=$whiteAtBottom, lastKnown=$lastKnownOrientation, freshWtm=${freshWhiteToMove()}")
             if (placement == START_PLACEMENT) {
                 postStatus("Waiting for opponent's first move")
             } else {
@@ -2970,12 +2998,12 @@ class AnalysisCoordinator(
             }
             return
         }
-        // A position shown moments ago (duplicate or flickering events) is not searched again,
-        // and the overlay is not blanked for it; render() below redraws the same lines.
+        DebugLog.d(TAG, "resyncTo: USER TURN — analyzing $fen")
         val analyses = recentlyShown(fen) ?: run {
             postOverlayClear()
             postClearOpponentBadge()
             val searchMs = searchTimeMs()
+            DebugLog.d(TAG, "resyncTo: starting engine search (${searchMs}ms), engine=${engine != null}")
             postOverlayThinking(searchMs)
             analyzeInterruptibly(fen, placement, searchMs)
         }
@@ -2987,6 +3015,8 @@ class AnalysisCoordinator(
         previousAnalysis = null
         currentAnalyses = analyses
         if (!analyses.isNullOrEmpty()) lastKnownGoodFen = fen
+        DebugLog.d(TAG, "resyncTo: done, results=${analyses?.size ?: 0}, " +
+            "best=${analyses?.firstOrNull()?.bestMove}, stale=$positionStale")
         lastMove = null
         lastClassified = null
         EngineStats.lastFen = fen
@@ -3001,8 +3031,8 @@ class AnalysisCoordinator(
             EngineStats.currentEvalCp = null
             EngineStats.currentMateIn = null
         }
-        // Do not draw arrows for a position that already changed while the engine was busy.
         if (positionStale) {
+            DebugLog.d(TAG, "resyncTo: position became stale during analysis")
             currentAnalyses = null
             stablePlacement = null
             polledPlacement = null
@@ -3011,6 +3041,7 @@ class AnalysisCoordinator(
             return
         }
         if (analyses.isNullOrEmpty()) {
+            DebugLog.d(TAG, "resyncTo: analysis failed (engine=${engine != null}, ready=${engine?.isReady()})")
             postStatus("Analysis failed (engine=${engine != null}, ready=${engine?.isReady()})")
         }
         render()
