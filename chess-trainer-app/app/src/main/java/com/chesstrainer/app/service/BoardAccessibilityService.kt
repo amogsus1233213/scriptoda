@@ -442,11 +442,7 @@ class BoardAccessibilityService : AccessibilityService() {
      * kept — it is cleared explicitly when the target app is left ([AccessibilityData.onTargetLeft]).
      */
     private fun trackOrientation(whiteAtBottom: Boolean?) {
-        if (whiteAtBottom == null) {
-            identicalOrientations = 0
-            lastOrientation = null
-            return
-        }
+        if (whiteAtBottom == null) return
         identicalOrientations =
             if (whiteAtBottom == lastOrientation) identicalOrientations + 1 else 1
         lastOrientation = whiteAtBottom

@@ -105,7 +105,7 @@ object AccessibilityData {
             DebugLog.d(TAG, "update: position changed (#$positionChangeCount), " +
                 "${positions?.size ?: 0} pieces, whiteAtBottom=$whiteAtBottom")
         }
-        detectedWhiteAtBottom = whiteAtBottom
+        if (whiteAtBottom != null) detectedWhiteAtBottom = whiteAtBottom
         lastUpdateTime = System.currentTimeMillis()
     }
 
@@ -116,7 +116,7 @@ object AccessibilityData {
      */
     @Synchronized
     fun confirm(whiteAtBottom: Boolean?) {
-        detectedWhiteAtBottom = whiteAtBottom
+        if (whiteAtBottom != null) detectedWhiteAtBottom = whiteAtBottom
         lastUpdateTime = System.currentTimeMillis()
     }
 
@@ -127,15 +127,14 @@ object AccessibilityData {
 
     /** The chess app is no longer in front, so the side the user plays can't be vouched for. */
     fun onTargetLeft() {
-        DebugLog.i(TAG, "onTargetLeft: clearing all state (had ${detectedPositions?.size ?: 0} pieces, " +
-            "trackedFen=${trackedFen != null}, userPlaysWhite=$userPlaysWhite)")
+        DebugLog.i(TAG, "onTargetLeft: clearing volatile state (had ${detectedPositions?.size ?: 0} pieces, " +
+            "trackedFen=${trackedFen != null}, userPlaysWhite=$userPlaysWhite, " +
+            "orientation=$detectedWhiteAtBottom, boardRect=$boardScreenRect)")
         targetPackageVisible = false
         userPlaysWhite = null
-        detectedWhiteAtBottom = null
         whiteToMove = null
         trackedFen = null
         userTimeSeconds = null
-        boardScreenRect = null
         detectedPositions = null
         lastStablePositions = null
         lastUpdateTime = 0L
