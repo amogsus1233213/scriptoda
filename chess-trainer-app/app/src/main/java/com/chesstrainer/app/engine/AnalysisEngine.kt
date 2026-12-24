@@ -82,7 +82,7 @@ class AnalysisEngine(private val binaryPath: String) {
         private const val TAG = "AnalysisEngine"
 
         private const val ANALYSIS_TIMEOUT_MS = 10_000L
-        private const val HANDSHAKE_TIMEOUT_MS = 5_000L
+        private const val HANDSHAKE_TIMEOUT_MS = 10_000L
         private const val READY_TIMEOUT_MS = 3_000L
         private const val STOP_DRAIN_TIMEOUT_MS = 1_000L
         private const val OPTION_TIMEOUT_MS = 1_000L
@@ -100,6 +100,8 @@ class AnalysisEngine(private val binaryPath: String) {
          * a plain "isready".
          */
         private const val HASH_READY_TIMEOUT_MS = 10_000L
+        /** Time to let the binary load from flash before sending the first command. */
+        private const val STARTUP_WAIT_MS = 600L
         /** Number of final search depths compared by [AnalysisResult.evalSwing]. */
         private const val SWING_DEPTHS = 4
 
@@ -151,6 +153,8 @@ class AnalysisEngine(private val binaryPath: String) {
     private fun startLocked(): Boolean {
         if (isReady()) { lastStartError = null; return true }
         var startupFailures = 0
+        // Reset targetHash for each start cycle so we always try the full size first.
+        targetHashMb = ENGINE_HASH_MB
         while (true) {
             val hash = targetHashMb.coerceAtLeast(MIN_HASH_MB)
             val mem = memAvailableMb()
@@ -167,24 +171,26 @@ class AnalysisEngine(private val binaryPath: String) {
                 }
                 Launch.FAILED -> {
                     startupFailures++
-                    val err = "Process died before UCI handshake (attempt $startupFailures, hash=$hash MB, memAvail=${mem ?: "?"} MB)"
+                    val err = "Launch failed attempt $startupFailures, hash=$hash MB, memAvail=${mem ?: "?"} MB"
                     DebugLog.e(TAG, err)
                     lastStartError = err
-                    if (startupFailures > 2 || !reduceHash("process died during startup")) {
-                        Log.e(TAG, "Engine does not start even with Hash=$hash MB; giving up for now")
+                    if (startupFailures > 4) {
+                        DebugLog.e(TAG, "Engine does not start after $startupFailures attempts; giving up")
                         return false
                     }
-                    try { Thread.sleep(500) } catch (_: InterruptedException) { return false }
+                    reduceHash("process died during startup")
+                    val delay = if (startupFailures <= 2) 1500L else 3000L
+                    try { Thread.sleep(delay) } catch (_: InterruptedException) { return false }
                 }
                 Launch.HASH_FAILED -> {
                     val err = "Hash=$hash MB could not be allocated (memAvail=${mem ?: "?"} MB)"
                     DebugLog.w(TAG, err)
                     lastStartError = err
                     if (!reduceHash("could not be allocated")) {
-                        Log.e(TAG, "Engine does not start even with Hash=$hash MB; giving up for now")
+                        DebugLog.e(TAG, "Engine does not start even with Hash=$hash MB; giving up")
                         return false
                     }
-                    try { Thread.sleep(300) } catch (_: InterruptedException) { return false }
+                    try { Thread.sleep(500) } catch (_: InterruptedException) { return false }
                 }
             }
         }
@@ -243,11 +249,34 @@ class AnalysisEngine(private val binaryPath: String) {
             currentMultiPv = 1
             thread.start()
 
-            if (!send("uci") ||
-                waitForLine(queue, deadlineAfter(HANDSHAKE_TIMEOUT_MS)) { it == "uciok" } == null
-            ) {
-                val exit = describeExit(p)
-                DebugLog.e(TAG, "launch: no uciok ($exit, alive=${p.isAlive})")
+            // Give the large binary time to load from flash before sending commands.
+            // On a budget phone, 140 MB takes hundreds of milliseconds to load.
+            try { Thread.sleep(STARTUP_WAIT_MS) } catch (_: InterruptedException) {
+                shutdownProcess(); return Launch.FAILED
+            }
+            if (!p.isAlive) {
+                val output = drainOutput(queue)
+                DebugLog.e(TAG, "launch: process died during load (${describeExit(p)}$output)")
+                shutdownProcess()
+                return Launch.FAILED
+            }
+
+            val sent = send("uci")
+            if (!sent) {
+                DebugLog.w(TAG, "launch: send(uci) failed (pipe broken?), waiting for output")
+                try { Thread.sleep(500) } catch (_: InterruptedException) { }
+            }
+
+            var preUciOutput = ""
+            val gotUci = sent && waitForLine(queue, deadlineAfter(HANDSHAKE_TIMEOUT_MS)) {
+                if (it != "uciok") { preUciOutput = it }
+                it == "uciok"
+            } != null
+
+            if (!gotUci) {
+                val output = drainOutput(queue)
+                val extra = if (preUciOutput.isNotEmpty()) ", lastLine=$preUciOutput" else ""
+                DebugLog.e(TAG, "launch: no uciok (${describeExit(p)}, alive=${p.isAlive}$extra$output)")
                 shutdownProcess()
                 return Launch.FAILED
             }
@@ -294,6 +323,19 @@ class AnalysisEngine(private val binaryPath: String) {
             shutdownProcess()
             Launch.FAILED
         }
+    }
+
+    /** Drains the reader queue for any output the engine produced (error messages etc.). */
+    private fun drainOutput(queue: LinkedBlockingQueue<String>): String {
+        val out = mutableListOf<String>()
+        while (out.size < 10) {
+            val line = try {
+                queue.poll(50, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) { break }
+            if (line == null || line === EOF_MARKER) break
+            out.add(line)
+        }
+        return if (out.isNotEmpty()) ", output=${out.joinToString("; ").take(400)}" else ""
     }
 
     /** "still running" or the exit code of [p], for the log. */
@@ -911,7 +953,8 @@ class AnalysisEngine(private val binaryPath: String) {
             w.newLine()
             w.flush()
             true
-        } catch (_: IOException) {
+        } catch (e: IOException) {
+            DebugLog.w(TAG, "send($command) failed: ${e.message}")
             false
         }
     }

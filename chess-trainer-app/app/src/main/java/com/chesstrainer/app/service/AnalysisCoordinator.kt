@@ -170,7 +170,7 @@ class AnalysisCoordinator(
         private const val STALE_ANALYSIS_MS = 2000L
 
         /** How often the search of one placement is repeated after it gave no analysis. */
-        private const val MAX_ANALYSIS_RETRIES = 3
+        private const val MAX_ANALYSIS_RETRIES = 5
         /** How often in a row a position is read again after its worker task threw. */
         private const val MAX_WORKER_FAILURE_RETRIES = 3
 
