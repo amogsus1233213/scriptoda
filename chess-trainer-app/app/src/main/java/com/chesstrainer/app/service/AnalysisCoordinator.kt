@@ -1010,7 +1010,7 @@ class AnalysisCoordinator(
             } else {
                 DebugLog.d(TAG, "analyzeMulti: engine dead (hash=${e.hashMb}), re-creating after delay")
                 engine = null
-                try { Thread.sleep(1000) } catch (_: InterruptedException) { }
+                try { Thread.sleep(300) } catch (_: InterruptedException) { }
                 if (!running.get()) return raw
                 initEngine()
             }
