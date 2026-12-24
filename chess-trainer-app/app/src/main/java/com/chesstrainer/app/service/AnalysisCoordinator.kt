@@ -90,7 +90,7 @@ class AnalysisCoordinator(
 
         private val WS = Regex("\\s+")
 
-        const val DEFAULT_DEPTH = 18
+        const val DEFAULT_DEPTH = 24
 
         /** Number of engine lines (Multi-PV) shown as suggestions. */
         private const val NUM_LINES = 4

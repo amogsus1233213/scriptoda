@@ -89,11 +89,11 @@ class AnalysisEngine(private val binaryPath: String) {
         private const val QUIT_WAIT_MS = 1_000L
         private const val DESTROY_WAIT_MS = 500L
         private const val POLL_INTERVAL_MS = 100L
-        private const val ENGINE_THREADS = 2
+        private const val ENGINE_THREADS = 4
         /** First hash size tried. See the class comment for the fallback. */
-        private const val ENGINE_HASH_MB = 16
+        private const val ENGINE_HASH_MB = 64
         /** The hash size is never reduced below this. */
-        private const val MIN_HASH_MB = 8
+        private const val MIN_HASH_MB = 16
         /**
          * Time given to the engine to allocate and clear the hash table ("setoption name Hash",
          * "ucinewgame"). Clearing a large table on a phone short of memory takes far longer than
