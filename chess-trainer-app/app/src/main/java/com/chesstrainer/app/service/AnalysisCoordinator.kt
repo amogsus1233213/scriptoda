@@ -969,9 +969,15 @@ class AnalysisCoordinator(
      * [searchMs] (the same budget the overlay was told to count down from).
      */
     private fun analyzeMulti(fen: String, searchMs: Int = searchTimeMs()): List<AnalysisResult>? {
-        val e = engine ?: run {
-            DebugLog.d(TAG, "analyzeMulti: engine is NULL")
-            return null
+        var e = engine
+        if (e == null) {
+            DebugLog.d(TAG, "analyzeMulti: engine is NULL, attempting init")
+            initEngine()
+            e = engine
+            if (e == null) {
+                DebugLog.d(TAG, "analyzeMulti: engine still NULL after init")
+                return null
+            }
         }
         if (!running.get()) {
             DebugLog.d(TAG, "analyzeMulti: not running")
@@ -1005,7 +1011,7 @@ class AnalysisCoordinator(
                 DebugLog.d(TAG, "analyzeMulti: engine dead (hash=${e.hashMb}), re-creating after delay")
                 engine = null
                 try { Thread.sleep(1000) } catch (_: InterruptedException) { }
-                if (!running.get() || positionStale) return raw
+                if (!running.get()) return raw
                 initEngine()
             }
         }
